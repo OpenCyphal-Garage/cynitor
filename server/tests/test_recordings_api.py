@@ -291,6 +291,32 @@ class TestExport:
         ]
 
 
+class TestBuses:
+    """A recording says which buses its events come from."""
+
+    BUS = {"interface": "can0", "bitrate": 500_000, "data_bitrate": None, "fd": False,
+           "cynitor_version": "1.6.0", "since_unix": 1000.0}
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("path, body, reach_s", [
+        ("/api/recordings", {"name": "x"}, 0),
+        ("/api/recordings/quick", {"name": "x", "last_seconds": 300}, 300),
+    ])
+    async def test_of_the_time_it_covers(self, client, session_with_logger, path, body, reach_s):
+        session_with_logger.buses_since = MagicMock(return_value=[self.BUS])
+        resp = await client.post(path, json=body)
+        rec = (await resp.json())["recording"]
+        assert rec["buses"] == [{**self.BUS, "since_unix": rec["start_unix"]}]
+        (asked_from,), _ = session_with_logger.buses_since.call_args
+        assert time.time() - reach_s - asked_from < 5
+
+    @pytest.mark.asyncio
+    async def test_in_the_header_of_the_jsonl_export(self, client, event_logger_real):
+        rid = await event_logger_real.create_recording(name="x", start_unix=900.0, buses=[self.BUS])
+        body = await (await client.get(f"/api/recordings/{rid}/export?format=jsonl")).text()
+        assert json.loads(body.splitlines()[0])["recording"]["buses"] == [self.BUS]
+
+
 class TestLimits:
 
     @pytest.mark.asyncio

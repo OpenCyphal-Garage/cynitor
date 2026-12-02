@@ -784,6 +784,68 @@ class TestAdapterOverflows:
         assert can_link.rx_overflows("can0") == 7 and can_link.rx_overflows("vcan9") is None
 
 
+class TestBusesOfRecordings:
+    """What the session tells the recordings of the buses it is connected to."""
+
+    @pytest.fixture
+    def session(self, monkeypatch, tmp_path):
+        import main
+        s = main.CANSession(data_dir=tmp_path)
+        s.event_logger = AsyncMock()
+        monkeypatch.setattr(main, "get_can_link_diagnostics",
+                            lambda device: {"can0": {"bitrate": 250_000, "dbitrate": 2_000_000},
+                                            "vcan0": {"bitrate": None, "dbitrate": None}}[device])
+        return s
+
+    async def connect(self, s, iface, since_unix, bitrate=None, data_bitrate=None, fd=False, offline=None):
+        """What connect does of it, once the bus is open."""
+        s.hub = None if iface in ("can0", "vcan0") else MagicMock()
+        s.can_interface, s.can_bitrate, s.can_data_bitrate, s.can_fd = iface, bitrate, data_bitrate, fd
+        await s._note_bus(since_unix, offline)
+
+    @pytest.mark.parametrize("iface, opened, rates", [
+        # SocketCAN: the kernel's rates, which the session was not given.
+        ("can0", {"fd": True}, (250_000, 2_000_000)),
+        ("vcan0", {}, (None, None)),
+        # An adapter Cynitor opens itself: those it opened it at.
+        ("gs_usb:0", {"bitrate": 500_000, "data_bitrate": 4_000_000, "fd": True}, (500_000, 4_000_000)),
+        # A raw log: those it was logged at; without any it plays at made-up ones.
+        ("rawlog:a.log", {"bitrate": 125_000, "offline": {"bitrate": 125_000}}, (125_000, None)),
+        ("rawlog:b.log", {"bitrate": 500_000, "data_bitrate": 2_000_000, "fd": True, "offline": {}}, (None, None)),
+    ])
+    async def test_the_bus_as_it_really_is(self, session, iface, opened, rates):
+        from version import __version__
+        await self.connect(session, iface, 1000.0, **opened)
+        bus = {"interface": iface, "bitrate": rates[0], "data_bitrate": rates[1], "fd": opened.get("fd", False),
+               "cynitor_version": __version__, "since_unix": 1000.0}
+        assert session.buses_since(1500.0) == [bus]
+        session.event_logger.add_bus.assert_awaited_once_with(bus)  # for the recordings that run
+
+    async def test_those_connected_in_the_time_a_recording_covers(self, session, monkeypatch):
+        import main
+        clock = [0.0]
+        monkeypatch.setattr(main.time, "time", lambda: clock[0])
+
+        def interfaces(start_unix):
+            return [(bus["interface"], bus["since_unix"]) for bus in session.buses_since(start_unix)]
+
+        assert interfaces(0.0) == []  # never connected
+        await self.connect(session, "vcan0", 100.0)
+        clock[0] = 200.0
+        session._forget_bus()
+        assert interfaces(200.0) == []  # a recording started now waits for CAN
+        assert interfaces(150.0) == [("vcan0", 100.0)]  # a quick save still knows it
+        await self.connect(session, "vcan0", 250.0)  # the same again: no other bus
+        clock[0] = 300.0
+        session._forget_bus()
+        session._forget_bus()  # a connect that failed lets go of nothing
+        await self.connect(session, "gs_usb:0", 400.0, bitrate=500_000)
+        clock[0] = 500.0
+        assert interfaces(500.0) == [("gs_usb:0", 400.0)]
+        assert interfaces(350.0) == [("gs_usb:0", 400.0)]
+        assert interfaces(290.0) == [("vcan0", 100.0), ("gs_usb:0", 400.0)]
+
+
 class TestDecodeOnDemand:
     """With the switch on, only what a dashboard watches or a recording takes is decoded; the rest is counted."""
 

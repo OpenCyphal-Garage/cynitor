@@ -39,7 +39,9 @@ Checks, in order:
      none was asked for;
   9. a test node made as the Test nodes tab makes one runs on it: Cynitor
      names it, decodes its waveform through the registers it fills in, sees
-     its mode change as it runs, and stops it on disconnect.
+     its mode change as it runs, and stops it on disconnect;
+ 10. a recording that runs on through all these sessions says which bus
+     each part of it came from.
 
 With --fd the device and Cynitor run Cyphal/CAN FD (500 kbit/s, 2 Mbit/s data
 phase), and Cynitor's own frames on the wire must be CAN FD frames.
@@ -193,6 +195,9 @@ async def run() -> None:
     data.mkdir()
     session = CANSession(data_dir=data)
     tap = can.Bus(interface="virtual", channel=WIRE)  # what an analyzer on the bus would see
+    # Started with CAN not connected, of a subject nobody sends.
+    through_all = await (await session.ensure_event_logger()).create_recording(
+        name="through all", filter_spec={"subject_ids": [1]}, buses=session.buses_since(time.time()))
     try:
         await session.connect(f"virtual:{WIRE}", bitrate=BITRATE, data_bitrate=DATA_BITRATE, allocator=True)
         check(session.is_running and session.hub is not None, "connected through the CAN hub")
@@ -509,6 +514,14 @@ async def run() -> None:
         on_126.start()
         said = await wait_for(lambda: "own node-ID 126" in (session.last_error or ""), timeout=10)
         check(said, f"another node on Cynitor's own node-ID is reported: {session.last_error!r}")
+
+        buses = (await session.event_logger.get_recording(through_all))["buses"]
+        wire = (f"virtual:{WIRE}", BITRATE, DATA_BITRATE, FD)
+        check([(b["interface"], b["bitrate"], b["data_bitrate"], b["fd"]) for b in buses]
+              == [wire, (f"rawlog:{log.path.name}", *wire[1:]), (sim, 1_000_000, 4_000_000 if FD else None, FD), wire],
+              f"a recording through all sessions names their buses: {[b['interface'] for b in buses]}")
+        check(all(a["since_unix"] < b["since_unix"] for a, b in zip(buses, buses[1:])),
+              "each with when its part of the recording starts")
         await session.disconnect()
         on_126.close()
         on_127.close()

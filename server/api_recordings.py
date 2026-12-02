@@ -90,6 +90,7 @@ class RecordingsApi(ApiHandlers):
             max_length_seconds=max_length,
             max_events=max_events,
             stop_on_limit=stop_on_limit,
+            buses=self.session.buses_since(time.time()),
         )
         rec = await self.session.event_logger.get_recording_stats(rec_id)
         return web.json_response({"recording": rec}, status=201)
@@ -112,12 +113,14 @@ class RecordingsApi(ApiHandlers):
         if refused := self._text_refusal(name, notes):
             return refused
         now = time.time()
+        start = now - float(last_seconds)
         rec_id = await self.session.event_logger.create_recording(
             name=name.strip(),
-            start_unix=now - float(last_seconds),
+            start_unix=start,
             end_unix=now,
             filter_spec=body.get("filter"),
             notes=notes if isinstance(notes, str) else None,
+            buses=self.session.buses_since(start),
         )
         rec = await self.session.event_logger.get_recording_stats(rec_id)
         return web.json_response({"recording": rec}, status=201)

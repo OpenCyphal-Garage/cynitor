@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Optional
 
@@ -159,6 +160,9 @@ class CANSession:
         self.can_bitrate: Optional[int] = None
         self.can_data_bitrate: Optional[int] = None
         self.can_fd = False
+        # The buses connected in this run, for the recordings made of them (see buses_since):
+        # each {"bus", "since", "left"}, left None while it is connected.
+        self._buses: list[dict] = []
         self._overflows_before: Optional[int] = None  # the SocketCAN interface's rx_over_errors at connect
         # The raw frame log being written, if any, and its SocketCAN tap.
         self.raw_logs = RawLogging(self)
@@ -301,6 +305,7 @@ class CANSession:
             stack.push_async_callback(self._close_hub)  # last: everything else talks to the adapter through it
             self._media, self._bus_spec, self.node_id = media, spec, node_id
             stack.callback(self._forget_bus)
+            since_unix = time.time()  # before the first message
 
             try:
                 from scanner_node import ScannerNode
@@ -414,6 +419,7 @@ class CANSession:
                     self.test_nodes.attach(TestNodeBus(self._transport, simulation is not None,
                                                        self._node_ids_in_use))
                     stack.push_async_callback(self.test_nodes.detach)  # first: a bus's nodes go quiet when it is let go
+                await self._note_bus(since_unix, offline)
                 logger.info("CAN session started on %s", can_iface)
             except Exception:
                 try:
@@ -421,6 +427,32 @@ class CANSession:
                 except Exception as cleanup_err:
                     logger.error("Cleanup error during failed connect: %s", cleanup_err)
                 raise
+
+    async def _note_bus(self, since_unix: float, offline: Optional[dict]) -> None:
+        """Note which bus this is for the recordings that run, and for those made later (see buses_since)."""
+        bitrate, data_bitrate = self.can_bitrate, self.can_data_bitrate
+        if offline is not None:  # the rates it was logged at; without any it plays at made-up ones
+            bitrate, data_bitrate = offline.get("bitrate"), offline.get("data_bitrate")
+        elif self.hub is None:  # SocketCAN: the kernel's rates
+            link = await asyncio.to_thread(get_can_link_diagnostics, socketcan_device(self.can_interface))
+            bitrate, data_bitrate = link["bitrate"], link["dbitrate"]
+        bus = {"interface": self.can_interface, "bitrate": bitrate, "data_bitrate": data_bitrate,
+               "fd": self.can_fd, "cynitor_version": __version__}
+        if self._buses and self._buses[-1]["bus"] == bus:
+            self._buses[-1]["left"] = None  # the same one, connected again
+        else:
+            self._buses.append({"bus": bus, "since": since_unix, "left": None})
+        if self.event_logger is not None:
+            await self.event_logger.add_bus({**bus, "since_unix": since_unix})
+
+    def buses_since(self, start_unix: float) -> list[dict]:
+        """The buses connected from ``start_unix`` on, for a recording that starts there.
+
+        As far back as this run of Cynitor knows; none while CAN is not
+        connected and ``start_unix`` is now.
+        """
+        return [{**seen["bus"], "since_unix": seen["since"]} for seen in self._buses
+                if seen["left"] is None or seen["left"] > start_unix]
 
     def _open_capture_tap(self, on_frame: Callable, can_filters: Optional[list] = None) -> Callable[[], None]:
         """Every frame on the bus to ``on_frame`` for frame capture; returns what stops it.
@@ -736,6 +768,8 @@ class CANSession:
         self.hub = None
 
     def _forget_bus(self) -> None:
+        if self._buses and self._buses[-1]["left"] is None:
+            self._buses[-1]["left"] = time.time()
         self.node_id = None
         self._media = self._bus_spec = None
         self.listen_only = self.no_commands = False

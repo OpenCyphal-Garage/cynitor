@@ -1174,7 +1174,18 @@ DELETE /api/recordings/{rec_id}[?purge=true] → { deleted, purged }
 
 A POST without `end_unix` starts a live recording; `end_unix` stays `null` until stopped (manually or by hitting a limit). Stats use `now()` for the upper bound.
 
-A recording row contains: `id`, `name`, `start_unix`, `end_unix`, `filter`, `notes`, `created_at`, `max_length_seconds`, `max_events`, `stop_on_limit`, `auto_stopped`, `event_count`, `events_source`, plus computed `subjects`, `duration_seconds`.
+A recording row contains: `id`, `name`, `start_unix`, `end_unix`, `filter`, `notes`, `created_at`, `max_length_seconds`, `max_events`, `stop_on_limit`, `auto_stopped`, `event_count`, `events_source`, `buses`, plus computed `subjects`, `duration_seconds`.
+
+`buses` says which CAN bus the events come from, so that recordings made over different adapters can be told apart:
+
+```json
+"buses": [
+  { "interface": "gs_usb:0", "bitrate": 500000, "data_bitrate": 2000000, "fd": true,
+    "cynitor_version": "1.6.0", "since_unix": 1764690000.0 }
+]
+```
+
+There is one, unless CAN was connected to another bus, or Cynitor was updated, while the recording ran: the events from a bus's `since_unix` on, up to the next one's, come from it. `interface` is spelled as in `/api/status`. The rates are in bit/s: those Cynitor opened the adapter at, on SocketCAN those the kernel has set, for a raw log being played those it was logged at; `null` where they are not known (a `vcan`), and `data_bitrate` on Classic CAN too. `buses` is empty while a recording waits for CAN, and in recordings an older Cynitor made. Quick save lists the buses connected in the time it covers, as far back as this run of the server knows: what it holds from before the first one's `since_unix` comes from a bus that is not known. The JSONL export's header has them, the CSV export does not.
 
 #### Limits and auto-stop
 

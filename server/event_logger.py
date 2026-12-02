@@ -7,7 +7,7 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
-from typing import Optional, Any
+from typing import Iterable, Optional, Any
 import json
 
 from events import SubjectEvent
@@ -81,7 +81,7 @@ class EventLogger:
     QUEUE_SIZE = 5000
     # The database's layout, kept in SQLite's user_version. Raise it with a
     # migration below when the layout changes; 0 is a database from before.
-    SCHEMA_VERSION = 1
+    SCHEMA_VERSION = 2
 
     def __init__(
         self,
@@ -218,12 +218,13 @@ class EventLogger:
                         stop_on_limit INTEGER DEFAULT 0,
                         auto_stopped INTEGER DEFAULT 0,
                         event_count INTEGER DEFAULT 0,
-                        events_source TEXT DEFAULT 'global'
+                        events_source TEXT DEFAULT 'global',
+                        buses_json TEXT
                     )
                 """)
                 cursor.execute("CREATE INDEX IF NOT EXISTS idx_rec_start ON recordings(start_unix)")
 
-                # Migrate existing Phase 1 recordings: add new columns.
+                # Migrate existing recordings: add new columns.
                 rec_cols = {row[1] for row in cursor.execute("PRAGMA table_info(recordings)").fetchall()}
                 for col, ddl in (
                     ("max_length_seconds", "REAL"),
@@ -232,6 +233,7 @@ class EventLogger:
                     ("auto_stopped",       "INTEGER DEFAULT 0"),
                     ("event_count",        "INTEGER DEFAULT 0"),
                     ("events_source",      "TEXT DEFAULT 'global'"),
+                    ("buses_json",         "TEXT"),
                 ):
                     if col not in rec_cols:
                         cursor.execute(f"ALTER TABLE recordings ADD COLUMN {col} {ddl}")
@@ -1230,15 +1232,17 @@ class EventLogger:
         max_events: Optional[int],
         stop_on_limit: bool,
         events_source: str,
+        buses: list[dict[str, Any]],
     ) -> int:
         with sqlite3.connect(self.db_path) as conn:
             cursor = conn.cursor()
             cursor.execute(
                 "INSERT INTO recordings (name, start_unix, end_unix, filter_json, notes, created_at,"
-                " max_length_seconds, max_events, stop_on_limit, auto_stopped, event_count, events_source)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)",
+                " max_length_seconds, max_events, stop_on_limit, auto_stopped, event_count, events_source, buses_json)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)",
                 (name, start_unix, end_unix, json.dumps(filt) if filt else None, notes, time.time(),
-                 max_length_seconds, max_events, 1 if stop_on_limit else 0, events_source),
+                 max_length_seconds, max_events, 1 if stop_on_limit else 0, events_source,
+                 json.dumps(buses) if buses else None),
             )
             return int(cursor.lastrowid or 0)  # always set after an INSERT
 
@@ -1253,6 +1257,7 @@ class EventLogger:
         max_events: Optional[int] = None,
         stop_on_limit: bool = False,
         events_source: str = "dedicated",
+        buses: Iterable[dict[str, Any]] = (),
     ) -> int:
         """Create a recording. Returns the new recording id.
 
@@ -1261,6 +1266,9 @@ class EventLogger:
         get snapshot-copied from the global buffer at creation time (when
         end_unix is set — i.e. quick-save). Pass events_source='global' to
         create a Phase 1-style bookmark.
+
+        `buses` are those its events come from so far (CANSession.buses_since);
+        add_bus adds those connected while it runs.
         """
         filt = self._normalize_filter(filter_spec)
         start = start_unix if start_unix is not None else time.time()
@@ -1268,6 +1276,7 @@ class EventLogger:
             self._create_recording_sync,
             name, start, end_unix, filt, notes,
             max_length_seconds, max_events, stop_on_limit, events_source,
+            [{**bus, "since_unix": max(bus["since_unix"], start)} for bus in buses],
         )
         if events_source == "dedicated":
             if end_unix is None:
@@ -1282,6 +1291,23 @@ class EventLogger:
                     self._copy_global_to_dedicated_sync, rec_id, start, end_unix, filt
                 )
         return rec_id
+
+    def _add_bus_sync(self, bus: dict[str, Any]) -> None:
+        with sqlite3.connect(self.db_path) as conn:
+            live = conn.execute("SELECT id, start_unix, buses_json FROM recordings WHERE end_unix IS NULL").fetchall()
+            for recording_id, start_unix, buses_json in live:
+                buses = json.loads(buses_json) if buses_json else []
+                if buses and {**buses[-1], "since_unix": None} == {**bus, "since_unix": None}:
+                    continue  # the same bus, connected again
+                buses.append({**bus, "since_unix": max(bus["since_unix"], start_unix)})
+                conn.execute("UPDATE recordings SET buses_json = ? WHERE id = ?", (json.dumps(buses), recording_id))
+
+    async def add_bus(self, bus: dict[str, Any]) -> None:
+        """A bus was connected: the recordings that run take from it from here on (see CANSession.buses_since)."""
+        try:
+            await asyncio.to_thread(self._add_bus_sync, bus)
+        except Exception as e:
+            self._write_failed("a recording's bus", 0, e)
 
     def _stop_recording_sync(self, recording_id: int, end_unix: float) -> bool:
         with sqlite3.connect(self.db_path) as conn:
@@ -1379,6 +1405,7 @@ class EventLogger:
             "auto_stopped": bool(row["auto_stopped"]),
             "event_count": int(row["event_count"] or 0),
             "events_source": row["events_source"] or "global",
+            "buses": json.loads(row["buses_json"]) if row["buses_json"] else [],
         }
 
     def _list_recordings_sync(self) -> list[dict[str, Any]]:
