@@ -362,6 +362,39 @@ class TestAllocator:
         assert s._own_node_ids() == {10}
 
 
+class TestStartupFlags:
+    """--listen-only and --no-commands hold for every session: a request may ask for either, never out of one."""
+
+    @pytest.mark.parametrize("mode", ["listen_only", "no_commands"])
+    @pytest.mark.parametrize("flag, asked, runs_so", [
+        (False, None, False),
+        (False, False, False),
+        (False, True, True),   # for this session
+        (True, None, True),
+        (True, True, True),
+        (True, False, True),   # what the dashboard's Connect sends while its box is unticked
+    ])
+    async def test_a_request_never_undoes_one(self, hubs, monkeypatch, tmp_path, mode, flag, asked, runs_so):
+        import main
+        import scanner_node
+        import telemetry_manager
+        ran = []
+
+        def stop_after_the_scanner(scanner):
+            ran.append(getattr(s, mode))
+            raise RuntimeError("stop after the scanner")
+
+        monkeypatch.setattr(main, "prepare_runtime", lambda *args: None)
+        monkeypatch.setattr(scanner_node, "ScannerNode", lambda register_file, transport=None: MagicMock())
+        monkeypatch.setattr(main.CANSession, "_transport", lambda self, node_id: None)
+        monkeypatch.setattr(main, "FirmwareServer", MagicMock())  # the real one needs compiled DSDL
+        monkeypatch.setattr(telemetry_manager, "TelemetryManager", stop_after_the_scanner)
+        s = main.CANSession(data_dir=tmp_path, **{f"default_{mode}": flag})
+        with pytest.raises(RuntimeError, match="stop after the scanner"):
+            await s.connect("gs_usb:0", bitrate=500_000, **{mode: asked})
+        assert ran == [runs_so]
+
+
 class TestConnectCanFd:
     """A data bitrate opens a hub adapter as CAN FD; SocketCAN decides for itself."""
 

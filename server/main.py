@@ -138,10 +138,10 @@ class CANSession:
         # --allocator, likewise: whether Cynitor gives plug-and-play nodes
         # their node-IDs. Off unless asked for: a bus may have one allocator only.
         self.default_allocator = default_allocator
-        # --listen-only, likewise: watch the bus without sending anything.
+        # --listen-only: watch the bus without sending anything, in every session.
         self.default_listen_only = default_listen_only
         self.listen_only = False  # whether the session that runs sends nothing
-        # --no-commands, likewise: read the bus and its nodes, but change no node.
+        # --no-commands: read the bus and its nodes, but change no node, in every session.
         self.default_no_commands = default_no_commands
         self.no_commands = False  # whether the session that runs refuses writes, calls and updates
         # The interface the server was started with (--can), while the operator
@@ -234,16 +234,17 @@ class CANSession:
         this session; None means `default_allocator`.
 
         `listen_only` has the session send nothing: no node-ID, no heartbeat,
-        no requests, so no names or registers either; None means
-        `default_listen_only`.
+        no requests, so no names or registers either. With
+        `default_listen_only` every session does, whatever is asked.
 
         `no_commands` has the session change no node: it names nodes and reads
         registers, but the API refuses register writes, service calls,
-        firmware updates and test nodes on a real bus, and no allocator runs;
-        None means `default_no_commands`.
+        firmware updates and test nodes on a real bus, and no allocator runs.
+        With `default_no_commands` every session does, whatever is asked.
         """
-        listen_only = self.default_listen_only if listen_only is None else bool(listen_only)
-        no_commands = self.default_no_commands if no_commands is None else bool(no_commands)
+        # Never out of a start-up flag: the dashboard always sends both, false unless ticked.
+        listen_only = self.default_listen_only or bool(listen_only)
+        no_commands = self.default_no_commands or bool(no_commands)
         bitrate = resolve_bitrate(can_iface, self.default_bitrate if bitrate is None else bitrate)
         data_bitrate = resolve_data_bitrate(
             can_iface, self.default_data_bitrate if data_bitrate is None else data_bitrate)
@@ -1489,15 +1490,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--listen-only",
         action="store_true",
-        help="Watch the bus without sending anything: no node-ID, heartbeat or requests, so node names "
-             "and registers are not read. The dashboard's Listen only box does the same for one session",
+        help="Watch the bus without sending anything, in every session: no node-ID, heartbeat or requests, "
+             "so node names and registers are not read. The dashboard's Listen only box does the same for "
+             "one session",
     )
     parser.add_argument(
         "--no-commands",
         action="store_true",
-        help="Watch the bus and read its nodes, but change none: register writes, service calls, firmware "
-             "updates and test nodes on a real bus are refused, and no allocator runs. The dashboard's "
-             "No commands box does the same for one session",
+        help="Watch the bus and read its nodes, but change none, in every session: register writes, service "
+             "calls, firmware updates and test nodes on a real bus are refused, and no allocator runs. The "
+             "dashboard's No commands box does the same for one session",
     )
     parser.add_argument(
         "--insecure-no-auth",
