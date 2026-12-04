@@ -306,7 +306,7 @@ which:
 
 It holds bus history (24 h), node history (30 days), service-call history,
 recordings, device names, the types you set for subjects, the test nodes you
-make, and the [settings file](#settings-file), `cynitor.toml`. Raw CAN logs are in `raw/`, firmware files in `firmware/`, your DSDL
+make, the sequences you save, and the [settings file](#settings-file), `cynitor.toml`. Raw CAN logs are in `raw/`, firmware files in `firmware/`, your DSDL
 types in `dsdl/`.
 
 Earlier versions wrote next to where Cynitor was started. Data found there is

@@ -2,7 +2,9 @@
 
 Three things are done with them: the ports a node names in its registers are
 read when it is registered (update_reg_list), all of them are listed for the
-dashboard's Registers tab (get_registers), and one is written (set_register).
+dashboard's Registers tab (get_registers), and one is read or written
+(read_register, set_register; check_register_write says beforehand whether
+a write would be sent).
 """
 
 from __future__ import annotations
@@ -350,8 +352,17 @@ class ScannerRegisters:
                 return None
         return list_response_tuple[0].name.name.tobytes().decode("utf-8")
 
+    async def read_register(self, node_id: int, register_name: str) -> Optional[dict[str, Any]]:
+        """One register, as get_registers lists it, with ``held``: its value as set_register returns one, for
+        _holds. A name the node does not have reads as type 'empty'; None if it did not answer, asked twice."""
+        client = self._node.make_client(uavcan.register.Access_1_0, node_id, uavcan.register.Access_1_0._FIXED_PORT_ID_)
+        try:
+            return await self._read_register_entry(client, node_id, register_name, with_held=True)
+        finally:
+            client.close()
+
     async def _read_register_entry(self, register_access_client, node_id: int,
-                                   register_name: str) -> Optional[dict[str, Any]]:
+                                   register_name: str, with_held: bool = False) -> Optional[dict[str, Any]]:
         """The register as get_registers lists it; None if it could not be read in two tries, which is logged."""
         access_request = uavcan.register.Access_1_0.Request(
             name=uavcan.register.Name_1_0(name=register_name.encode("utf-8")),
@@ -380,12 +391,15 @@ class ScannerRegisters:
                 f"Register for node_id={node_id}: name={register_name}, value={value}, "
                 f"type={field_name}, access={access_type}"
             )
-            return {
+            entry = {
                 "register_name": register_name,
                 "value": self._format_register_value(value),
                 "type": field_name if field_name else "unknown",
                 "access": access_type
             }
+            if with_held:
+                entry["held"] = self._reported(value)
+            return entry
         except asyncio.TimeoutError:
             logging.error(f"Timeout on Access_1_0 request for register '{register_name}' on node_id={node_id}")
         except Exception as e:
@@ -430,18 +444,10 @@ class ScannerRegisters:
 
             access_response = access_response_tuple[0]
             current_field_name, _current_value = self._find_non_none_field(access_response.value)
-            if current_field_name is None or current_field_name == 'empty':  # Cyphal's answer for a name it does not have
-                raise ValueError(f"Node {node_id} has no register '{register_name}'")
-            if not access_response.mutable:
-                logging.info(f"Register '{register_name}' on node_id={node_id} is read-only: not written")
-                raise ValueError(f"Register '{register_name}' is read-only")
-
-            self._check_register_type(reg_type, current_field_name)
-            # A number for a number register goes as the register's own type: one
-            # of another type the node may keep its value for, as Cyphal allows.
-            reg_type = current_field_name
-            self._check_register_range(reg_type, value)
-            access_request.value = self._register_value(reg_type, value)
+            held_type = current_field_name or 'empty'
+            access_request.value = self.check_register_write(node_id, register_name, held_type,
+                                                             access_response.mutable, reg_type, value)
+            reg_type = held_type
 
             access_response_tuple = await asyncio.wait_for(
                 register_access_client.call(access_request), timeout=self.REGISTER_TIMEOUT
@@ -451,11 +457,7 @@ class ScannerRegisters:
                 return None
 
             updated_field_name, updated_value = self._find_non_none_field(access_response_tuple[0].value)
-            # What the node now holds, as JSON can carry it.
-            if isinstance(updated_value, np.ndarray):
-                updated_value = updated_value.tolist() if updated_value.size > 1 else updated_value.item()
-            elif updated_value is None:
-                updated_value = "N/A"
+            updated_value = self._reported(updated_value)
 
             if not self._holds(reg_type, value, updated_value):
                 raise RegisterNotApplied(f"Node {node_id} did not take the value: '{register_name}' holds "
@@ -490,6 +492,29 @@ class ScannerRegisters:
         'real16': (-65504, 65504),
         'real32': (-3.4028235e+38, 3.4028235e+38),
     }
+
+    def check_register_write(self, node_id: int, register_name: str, held_type: str, mutable: bool,
+                             reg_type: str, value: str):
+        """The uavcan.register.Value set_register sends for ``value`` (as typed, of ``reg_type``) to a register
+        that holds ``held_type``. ValueError if the node has no such register, it may not be written, or the
+        value does not fit it: nothing is sent then."""
+        if held_type == 'empty':  # Cyphal's answer for a name it does not have
+            raise ValueError(f"Node {node_id} has no register '{register_name}'")
+        if not mutable:
+            logging.info(f"Register '{register_name}' on node_id={node_id} is read-only: not written")
+            raise ValueError(f"Register '{register_name}' is read-only")
+        self._check_register_type(reg_type, held_type)
+        # A number for a number register goes as the register's own type: one
+        # of another type the node may keep its value for, as Cyphal allows.
+        self._check_register_range(held_type, value)
+        return self._register_value(held_type, value)
+
+    @staticmethod
+    def _reported(value: Any) -> Any:
+        """A value a register holds, as set_register reports it: as JSON can carry it."""
+        if isinstance(value, np.ndarray):
+            return value.tolist() if value.size > 1 else value.item()
+        return "N/A" if value is None else value
 
     # The precision a numeric register holds its values in, to compare what was
     # written with what the node reads back: 0.1 as real32 reads back 0.100000001.

@@ -34,12 +34,13 @@ from bus_load import BusLoadMonitor
 from can_link import _CAN_STATE, discover_can_interfaces, get_can_link_diagnostics, rx_overflows
 import config_file
 from cyphal_v11 import SOCKETCAN_FILTER, V11Traffic
-from data_dir import (EVENTS_DB, SCANNER_DB, TEST_NODES_FILE, prepare_data_dir,
+from data_dir import (EVENTS_DB, SCANNER_DB, SEQUENCES_FILE, TEST_NODES_FILE, prepare_data_dir,
                       resolve_data_dir)
 from firmware import FIRMWARE_DIR, FirmwareServer, begin_update, firmware_path
 from log_store import InMemoryLogStore, APILogHandler, TokenRedactingFilter
 from raw_log import (END_OF_LOG, LogPlayer, SocketcanTap, log_has_fd_frames,
                      log_path, read_sidecar)
+from sequences import SequenceRunner, SequenceStore
 from session_errors import SessionBusy
 from session_rawlog import RawLogging
 from session_subjects import UserSubjectTypes
@@ -173,6 +174,9 @@ class CANSession:
         self.simulation: Optional[SimulatedBus] = None
         # The nodes made in the Test nodes tab; they run while CAN is connected.
         self.test_nodes = TestNodeManager(self.data_dir / TEST_NODES_FILE)
+        # The saved sequences of register writes, reads and service calls, and the one that runs on a node.
+        self.sequences = SequenceStore(self.data_dir / SEQUENCES_FILE)
+        self.sequence_runner = SequenceRunner()
         # Serves firmware files to nodes being updated; None when Cynitor has
         # no node-ID or plays a raw log, since nothing can be sent then.
         self.firmware: Optional[FirmwareServer] = None
@@ -413,7 +417,9 @@ class CANSession:
                 if offline is None and not listen_only:  # nothing can be sent while a raw log plays
                     self.test_nodes.attach(TestNodeBus(self._transport, simulation is not None,
                                                        self._node_ids_in_use))
-                    stack.push_async_callback(self.test_nodes.detach)  # first: a bus's nodes go quiet when it is let go
+                    stack.push_async_callback(self.test_nodes.detach)  # before the bus: its nodes go quiet when it is let go
+                # Last, so first to stop: a sequence's steps use the scanner and the event logger.
+                stack.push_async_callback(self.sequence_runner.stop, "CAN was disconnected")
                 logger.info("CAN session started on %s", can_iface)
             except Exception:
                 try:

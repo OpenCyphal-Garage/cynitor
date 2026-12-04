@@ -21,12 +21,13 @@ from api_helpers import logger
 from api_nodes import NodesApi
 from api_rawlogs import RawLogsApi
 from api_recordings import RecordingsApi
+from api_sequences import SequencesApi
 from api_testnodes import TestNodesApi
 from cpu_load import ProcessCpu
 from version import __version__
 
 
-class WebSocketServer(CanApi, RawLogsApi, TestNodesApi, FirmwareApi, NodesApi, RecordingsApi, DsdlApi):
+class WebSocketServer(CanApi, RawLogsApi, TestNodesApi, SequencesApi, FirmwareApi, NodesApi, RecordingsApi, DsdlApi):
     """
     WebSocket server for telemetry streaming.
 
@@ -286,6 +287,12 @@ class WebSocketServer(CanApi, RawLogsApi, TestNodesApi, FirmwareApi, NodesApi, R
         self.app.router.add_delete('/api/testnodes/{test_id}', self._delete_test_node)
         self.app.router.add_post('/api/testnodes/{test_id}/start', self._start_test_node)
         self.app.router.add_post('/api/testnodes/{test_id}/stop', self._stop_test_node)
+        self.app.router.add_get('/api/sequences', self._get_sequences)
+        self.app.router.add_post('/api/sequences', self._add_sequence)
+        self.app.router.add_post('/api/sequences/run', self._run_sequence)
+        self.app.router.add_post('/api/sequences/stop', self._stop_sequence)
+        self.app.router.add_put('/api/sequences/{seq_id}', self._replace_sequence)
+        self.app.router.add_delete('/api/sequences/{seq_id}', self._delete_sequence)
         self.app.router.add_get('/api/firmware', self._get_firmware)
         self.app.router.add_post('/api/firmware', self._upload_firmware)
         self.app.router.add_delete('/api/firmware/{name}', self._delete_firmware)

@@ -1,4 +1,5 @@
-"""Tests for the scanner's register reads and writes (scanner_registers.py): get_registers and set_register.
+"""Tests for the scanner's register reads and writes (scanner_registers.py): get_registers, read_register,
+set_register and check_register_write.
 
 The port registers a node is registered by (update_reg_list) are tested in
 test_scanner_node.py.
@@ -288,3 +289,43 @@ class TestSetRegister:
         node.access.call = AsyncMock(side_effect=answers)                 # read answered, write not
         assert await self.write(node, "gain", "2", "natural16") is None
         node.access.close.assert_called_once_with()
+
+
+class TestReadRegister:
+    """One register, read for a sequence's steps (sequences.py): checked before any step is sent."""
+
+    async def test_as_listed_with_what_it_holds_as_a_write_reports_it(self, uavcan_types):
+        node = Node({"gain": ("natural16", np.array([42]), True), "limits": ("real32", np.array([1.5, 2.5]), False)})
+        assert await scanner_for(node).read_register(7, "gain") == {
+            "register_name": "gain", "value": "42", "type": "natural16", "access": "read-write", "held": 42}
+        assert (await scanner_for(node).read_register(7, "limits"))["held"] == [1.5, 2.5]
+        assert node.written == [] and node.access.close.call_count == 2
+
+    async def test_a_name_the_node_does_not_have_reads_empty(self, uavcan_types):
+        assert await scanner_for(Node({"gian": ("empty", None, False)})).read_register(7, "gian") == {
+            "register_name": "gian", "value": "N/A", "type": "empty", "access": "read-only", "held": "N/A"}
+
+    async def test_asked_twice_before_it_is_given_up_on(self, uavcan_types):
+        node = Node({"gain": ("natural16", np.array([42]), True)}, silent={"gain": 1})
+        assert (await scanner_for(node).read_register(7, "gain"))["value"] == "42"
+        node = Node({"gain": ("natural16", np.array([42]), True)}, silent={"gain": 2})
+        assert await scanner_for(node).read_register(7, "gain") is None
+        node.access.close.assert_called_once_with()
+
+
+class TestCheckRegisterWrite:
+    """What set_register checks before it writes, which a sequence checks for each write before any is sent."""
+
+    def test_the_value_goes_as_the_registers_own_type(self, uavcan_types):
+        value = scanner_for(Node({})).check_register_write(7, "gain", "integer32", True, "natural16", "5")
+        assert value.integer32.kind == "Integer32" and value.integer32.value == [5]
+
+    @pytest.mark.parametrize("held_type, mutable, reg_type, value, message", [
+        ("empty", False, "natural16", "5", "Node 7 has no register 'r'"),
+        ("natural16", False, "natural16", "5", "Register 'r' is read-only"),
+        ("string", True, "natural16", "5", "Type mismatch: expected 'string', got 'natural16'"),
+        ("natural16", True, "natural16", "70000", r"Value 70000 out of range for natural16"),
+    ])
+    def test_what_set_register_refuses(self, uavcan_types, held_type, mutable, reg_type, value, message):
+        with pytest.raises(ValueError, match=message):
+            scanner_for(Node({})).check_register_write(7, "r", held_type, mutable, reg_type, value)

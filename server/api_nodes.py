@@ -55,6 +55,65 @@ def _synthesize_nodes_from_recording(db_path, recording_id: int) -> dict:
     return {"node_count": len(nodes), "nodes": {k: v for k, v in nodes.items()}}
 
 
+# A register write and a service call, each with the row it leaves in the node's history: one path for the
+# API's handlers below and a sequence's steps (sequences.py). ``by`` says who asked, for that row: the
+# client's address (``client``) and, in a sequence's run, the sequence's name (``sequence``).
+
+async def note_in_node_history(session, node_id: int, event_type: str, detail: dict) -> None:
+    """Record what Cynitor did to a node (a register write, a firmware update) in its history."""
+    if session.event_logger is not None:
+        uid = session.scanner._get_node_unique_id_hex(node_id) if session.scanner else None
+        await session.event_logger.log_node_event(node_id, event_type, detail, unique_id=uid)
+
+
+async def write_register_noted(session, node_id: int, name: str, value: str, reg_type: str, by: dict) -> str:
+    """Write a register and note it. The value the node holds now, as text; TimeoutError if it did not
+    answer, RegisterNotApplied if it kept its own value, ValueError for a write it cannot take."""
+    from scanner_registers import RegisterNotApplied  # imports the compiled DSDL, ready once connected
+    row = {"name": name, "value": value}
+    try:
+        updated = await session.scanner.set_register(node_id, name, value, reg_type)
+    except RegisterNotApplied:
+        await note_in_node_history(session, node_id, "register_write", {**row, "status": "not_applied", **by})
+        raise
+    if updated is None:
+        await note_in_node_history(session, node_id, "register_write", {**row, "status": "timeout", **by})
+        raise TimeoutError("Write failed — no response from node")
+    held = ', '.join(str(v) for v in updated) if isinstance(updated, list) else str(updated)
+    await note_in_node_history(session, node_id, "register_write", {**row, "read_back": held, "status": "ok", **by})
+    return held
+
+
+async def call_service_noted(session, node_id: int, service_id: int, service_type: str, attributes: dict,
+                             by: dict) -> tuple[str, int]:
+    """Call a service and note it: its answer, as JSON, and the milliseconds it took. asyncio.TimeoutError if
+    it gave none; ConnectionError if the node went offline meanwhile and ValueError for a request the type
+    cannot take, which leave no row."""
+    scanner = session.scanner
+    uid = scanner._get_node_unique_id_hex(node_id) if scanner else None
+    t0 = time.monotonic()
+
+    async def note(status: str, **answer) -> int:
+        latency_ms = round((time.monotonic() - t0) * 1000)
+        if session.event_logger:
+            await session.event_logger.log_node_event(node_id, "service_call", {
+                "service_id": service_id, "service_type": service_type, "status": status,
+                "latency_ms": latency_ms, **answer, **by}, unique_id=uid)
+        return latency_ms
+
+    try:
+        response = await scanner.make_service_call(node_id, service_id, service_type, attributes)
+    except asyncio.TimeoutError:
+        await note("timeout")
+        raise
+    except (ValueError, ConnectionError):
+        raise
+    except Exception:
+        await note("error")
+        raise
+    return response, await note("ok", response=response)
+
+
 class NodesApi(ApiHandlers):
     """The nodes part of WebSocketServer, which has the session and the rest these use."""
 
@@ -173,23 +232,13 @@ class NodesApi(ApiHandlers):
             return web.json_response({"error": "Missing required fields: name, value, type"}, status=400)
 
         from scanner_registers import RegisterNotApplied  # imports the compiled DSDL, ready once connected
-        client = request.remote  # who asked, for the node's history
         try:
-            updated = await self.session.scanner.set_register(node_id, name, str(value), reg_type)
-            if updated is None:
-                await self._note_in_node_history(node_id, "register_write", {
-                    "name": name, "value": str(value), "status": "timeout", "client": client})
-                return web.json_response({"error": "Write failed — no response from node"}, status=504)
-            if isinstance(updated, list):
-                formatted = ', '.join(str(v) for v in updated)
-            else:
-                formatted = str(updated)
-            await self._note_in_node_history(node_id, "register_write", {
-                "name": name, "value": str(value), "read_back": formatted, "status": "ok", "client": client})
-            return web.json_response({"status": "ok", "name": name, "value": formatted})
+            held = await write_register_noted(self.session, node_id, name, str(value), reg_type,
+                                              {"client": request.remote})
+            return web.json_response({"status": "ok", "name": name, "value": held})
+        except TimeoutError as e:
+            return web.json_response({"error": str(e)}, status=504)
         except RegisterNotApplied as e:
-            await self._note_in_node_history(node_id, "register_write", {
-                "name": name, "value": str(value), "status": "not_applied", "client": client})
             return web.json_response({"error": str(e)}, status=409)
         except ValueError as e:
             return web.json_response({"error": str(e)}, status=400)
@@ -199,9 +248,7 @@ class NodesApi(ApiHandlers):
 
     async def _note_in_node_history(self, node_id: int, event_type: str, detail: dict) -> None:
         """Record what Cynitor did to a node (a register write, a firmware update) in its history."""
-        if self.session.event_logger is not None:
-            uid = self.session.scanner._get_node_unique_id_hex(node_id) if self.session.scanner else None
-            await self.session.event_logger.log_node_event(node_id, event_type, detail, unique_id=uid)
+        await note_in_node_history(self.session, node_id, event_type, detail)
 
     async def _call_service(self, request: web.Request) -> web.Response:
         """Invoke a service on a remote node and return the response."""
@@ -237,36 +284,19 @@ class NodesApi(ApiHandlers):
 
         service_type = f"{meta['namespace']}.{meta['service_name']}"
 
-        uid = self.session.scanner._get_node_unique_id_hex(node_id) if self.session.scanner else None
-        client = request.remote  # who asked, for the node's history
-
         t0 = time.monotonic()
         try:
-            response_str = await self.session.scanner.make_service_call(
-                node_id, service_id, service_type, attributes
-            )
-            latency_ms = round((time.monotonic() - t0) * 1000)
-            if self.session.event_logger:
-                await self.session.event_logger.log_node_event(node_id, "service_call", {
-                    "service_id": service_id, "service_type": service_type,
-                    "status": "ok", "latency_ms": latency_ms,
-                    "response": response_str, "client": client,
-                }, unique_id=uid)
+            response_str, latency_ms = await call_service_noted(
+                self.session, node_id, service_id, service_type, attributes, {"client": request.remote})
             return web.json_response({
                 "status": "ok",
                 "latency_ms": latency_ms,
                 "response": response_str,
             })
         except asyncio.TimeoutError:
-            latency_ms = round((time.monotonic() - t0) * 1000)
-            if self.session.event_logger:
-                await self.session.event_logger.log_node_event(node_id, "service_call", {
-                    "service_id": service_id, "service_type": service_type,
-                    "status": "timeout", "latency_ms": latency_ms, "client": client,
-                }, unique_id=uid)
             return web.json_response({
                 "status": "timeout",
-                "latency_ms": latency_ms,
+                "latency_ms": round((time.monotonic() - t0) * 1000),
                 "error": f"Service {service_id} on node {node_id} timed out",
             }, status=504)
         except ValueError as e:
@@ -274,16 +304,10 @@ class NodesApi(ApiHandlers):
         except ConnectionError as e:  # the node went offline while the call waited
             return web.json_response({"status": "error", "error": str(e)}, status=409)
         except Exception as e:
-            latency_ms = round((time.monotonic() - t0) * 1000)
-            if self.session.event_logger:
-                await self.session.event_logger.log_node_event(node_id, "service_call", {
-                    "service_id": service_id, "service_type": service_type,
-                    "status": "error", "latency_ms": latency_ms, "client": client,
-                }, unique_id=uid)
             logger.error(f"Service call failed: {e}", exc_info=True)
             return web.json_response({
                 "status": "error",
-                "latency_ms": latency_ms,
+                "latency_ms": round((time.monotonic() - t0) * 1000),
                 "error": str(e),
             }, status=500)
 
