@@ -192,6 +192,32 @@ async def _(page):
     assert native == [], f"A native dialog asked: {native}"
 
 
+@test("Registers: a node let go and chosen again shows its registers, not the placeholder shown while none was chosen")
+async def _(page):
+    async def register_list(route):
+        await route.fulfill(json={"registers": [{"register_name": "uavcan.node.description", "type": "string",
+                                                 "access": "read-write", "value": "motor-left"}]},
+                            headers={"Access-Control-Allow-Origin": "*"})
+
+    await page.route("**/api/registers/20", register_list)
+    rows = page.locator("#selectedNodeContent .reg-row")
+    # Its ID, not its name, which a double click renames.
+    node_20 = page.locator("#nodesTable .tabulator-row", has_text="org.example.flight_controller").first.locator(
+        '.tabulator-cell[tabulator-field="_sortId"]')
+    try:
+        await page.evaluate("REG_CACHE.clear(); setSelectedNode(20)")
+        await page.locator('.detail-tab[data-tab="registers"]').click()
+        await rows.first.wait_for(timeout=3000)
+        await node_20.click()  # lets it go
+        await page.wait_for_function("state.selectedNodeId === null", timeout=3000)
+        await node_20.click()  # chooses it again
+        await rows.first.wait_for(timeout=3000)
+    finally:
+        await page.unroute("**/api/registers/20", register_list)
+        await page.evaluate("REG_CACHE.clear()")
+        await page.locator('.detail-tab[data-tab="publishers"]').click()
+
+
 @test("Cards: a node's card shows its own message, not another publisher's of the subject")
 async def _(page):
     # On a subject several nodes publish, the card showed whichever's came last
