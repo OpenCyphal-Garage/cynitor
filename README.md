@@ -379,3 +379,12 @@ Linux tools. The rows that name none of them hold on every system.
   yourself, and how releases are made.
 - [Releases](https://github.com/OpenCyphal-Garage/cynitor/releases): downloads
   and notes for every version.
+
+## AI disclaimer
+
+Cynitor builds on an earlier version that was written by hand. The software
+design, the architecture and the decisions behind it come from the maintainers.
+An AI coding assistant (Claude, by Anthropic) helped with the implementation.
+The maintainers review what is merged and are responsible for it, but code
+written with AI help can still contain mistakes. Test it before you rely on it,
+and do not run it on a real machine without safeguards.
