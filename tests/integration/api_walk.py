@@ -11,7 +11,8 @@ Checks, in order:
   1. the server starts, connects the simulated bus at startup and names its
      demo sensor;
   2. its registers read over HTTP, a register write reads back, and a
-     service call (GetInfo) answers;
+     service call (GetInfo) answers; a saved sequence runs on it to the end
+     (write, check, restart, read), its steps in the node's history;
   3. /ws sends telemetry, every message valid JSON;
   4. a raw log records frames and downloads as candump lines;
   5. the connect contract: 409 while connected, 400 for an interface type
@@ -19,7 +20,7 @@ Checks, in order:
   6. reconnecting the bus leaves no offline device behind (the demo's
      unique-ID is the same every start);
   7. listening only: the session reconnects sending nothing, and register
-     reads are refused with 409;
+     reads and sequences are refused with 409;
   8. a server with a token refuses a request without it (401) and takes one
      with it.
 
@@ -135,6 +136,12 @@ def named_node(server: Server):
     return next(((int(k), n) for k, n in nodes.items() if k.isdigit() and n.get("name")), None)
 
 
+def finished_run(server: Server):
+    """The latest sequence run, once it has ended."""
+    run = server.request("GET", "/api/sequences")[1]["run"]
+    return run if run and run["state"] not in ("checking", "running") else None
+
+
 def walk(data_dir: Path, bus: str) -> None:
     server = Server(data_dir, ["--can", bus])
     try:
@@ -159,6 +166,27 @@ def walk(data_dir: Path, bus: str) -> None:
         check(code == 200 and body.get("value") == "api walk", f"a register write reads back: {code} {body}")
         code, body = server.request("POST", f"/api/services/{node_id}/430/call", {"attributes": {}})
         check(code == 200 and body.get("status") == "ok", f"a GetInfo service call answers: {code}")
+        # A sequence: its registers live in memory, so the restart clears the description it set.
+        description = "uavcan.node.description"
+        code, saved = server.request("POST", "/api/sequences", {"name": "api walk", "steps": [
+            {"do": "write", "register": description, "type": "string", "value": "sequenced"},
+            {"do": "read", "register": description, "expect": "sequenced"},
+            {"do": "restart"},
+            {"do": "read", "register": description, "expect": ""}]})
+        check(code == 201 and server.request("GET", "/api/sequences")[1]["sequences"] == [saved]
+              and (data_dir / "sequences.json").exists(), f"a sequence is saved: {code}")
+        code, run = server.request("POST", "/api/sequences/run",
+                                   {"node_id": node_id, "unique_id": node["unique_id_hex"], **saved})
+        check(code == 202 and run.get("state") == "checking",
+              f"and run on node {node_id}: {code} {run.get('state') or run.get('error')}")
+        ended = server.wait_until(lambda: finished_run(server))
+        check(ended is not None and ended["state"] == "done" and [s["status"] for s in ended["steps"]] == ["ok"] * 4,
+              f"to the end: write, check, restart, read ({ended and ended['error']})")
+        code, stopped = server.request("POST", "/api/sequences/stop", {})
+        check(code == 200 and stopped["state"] == "done", f"stopping it then changes nothing: {code}")
+        events = server.request("GET", f"/api/nodes/{node_id}/history?range=15m")[1]["events"]
+        noted = sorted(e["event_type"] for e in events if (e.get("detail") or {}).get("sequence") == "api walk")
+        check(noted == ["register_write", "service_call"], f"its write and its restart are in the node's history: {noted}")
 
         # 3
         texts = asyncio.run(stream_messages(server, 4.0))
@@ -203,6 +231,9 @@ def walk(data_dir: Path, bus: str) -> None:
         server.wait_until(lambda: named_node(server) or server.request("GET", "/api/nodes")[1]["nodes"], 15)
         code, body = server.request("GET", f"/api/registers/{node_id}")
         check(code == 409 and "listens only" in body.get("error", ""), f"its register reads are refused: {code}")
+        code, body = server.request("POST", "/api/sequences/run", {"node_id": node_id, "name": "reads only", "steps": [
+            {"do": "read", "register": description}]})
+        check(code == 409 and "listens only" in body.get("error", ""), f"and so is a sequence, of reads only too: {code}")
     finally:
         server.stop()
 
