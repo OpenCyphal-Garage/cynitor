@@ -53,8 +53,10 @@ const formatHistoryTime = (unix) => {
   return `${hh}:${mm}:${ss}`;
 };
 
-// Who sent a command Cynitor carried out: the address of the dashboard or script that asked.
-const sentBy = (d) => (d.client ? ` · by ${escapeHtml(d.client)}` : '');
+// Who sent a command Cynitor carried out: the address of the dashboard or script that asked, and the
+// sequence it was a step of.
+const sentBy = (d) => (d.client ? ` · by ${escapeHtml(d.client)}` : '')
+  + (d.sequence ? ` · sequence "${escapeHtml(d.sequence)}"` : '');
 
 const formatEventDetail = (evt) => {
   const d = evt.detail;

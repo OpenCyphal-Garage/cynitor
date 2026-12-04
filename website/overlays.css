@@ -290,6 +290,8 @@
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  max-height: 50vh;  /* a sequence's steps, up to 100 */
+  overflow-y: auto;
 }
 
 .confirm-dialog-rows dt {

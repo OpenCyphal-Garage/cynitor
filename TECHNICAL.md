@@ -154,11 +154,12 @@ All frontend code lives in `website/`. Plain HTML/CSS/JS. No build step. D3 for 
 | `cache.js` | Telemetry cache and per-node accessors: `cacheEvent`, `getNodeRate`, `getNodeHealthValue`, `getNodeVisualState`, `pruneNodeCache`, `buildSubjectDetailData` |
 | `plot.js` | Multi-panel D3 time-series plot, shared by the Nodes and Subjects plots and Compare: axis setup, line rendering, hover crosshair + tooltip, interactive three-zone legend (color picker, line style cycling, visibility, remove), zoom/pan, timeline markers, freehand drawing, animation loop, resize handling |
 | `compare-view.js` | Independent multi-graph compare view: graph cards and their editing rows (`buildComparePanel`: series picker, derived series, thresholds), the multi-series overlay each graph draws (`_renderCompareOverlay`), derived series (delta, ratio, moving avg, min/max, rate), presets, export/import workspace, per-graph controls, status strip, crosshair sync across graphs, and `openPlotInCompare` behind the Nodes and Subjects plots' Compare button |
-| `detail-panel.js` | Per-node detail panel: subject cards, tab rendering (publishers, subscribers, servers, clients, registers, history), plot integration, selection helpers |
+| `detail-panel.js` | Per-node detail panel: subject cards, tab rendering (publishers, subscribers, servers, clients, registers, sequences, history), plot integration, selection helpers |
 | `nodes-table.js` | Tabulator init, formatters, row build (port arrays joined to strings to avoid spurious cell re-renders), favourite + ghost delete actions, ghost rows pinned to bottom |
 | `services-panel.js` | Service interaction: schema fetch, request form rendering, send/repeat/copy, persistent call history from backend, view-isolated state (`forSubjects` parameter), offline fallback for stale schemas |
 | `registers-panel.js` | Register read/write UI: renders register list, type validation, edit controls, offline caching |
 | `history-panel.js` | Node lifecycle history: timeline rendering, event labels/badges, subject activity summary, time-range filtering |
+| `sequences-panel.js` | Sequences tab: the saved sequences as cards whose steps are edited in place, the latest run followed each second while the tab shows, and a run confirmed in a dialog that lists its steps. Steps are added by doing them: while `state.sequenceAdding` is set, `registers-panel.js` and `services-panel.js` hand each write, call and restart that succeeded on its node to `noteSequenceStep` / `noteSequenceCall`, and the strip above the tabs (`#sequenceAdding`) shows it |
 | `subjects-panel.js` | Subject browser: Tabulator-based table of all subjects and services, inline service expansion with node selector, integrated persistent history. Uses a stash/unstash pattern to protect the inline service detail DOM node from Tabulator's virtual re-renders |
 | `graph-view.js` | Network topology: D3 force-directed graph with three view modes (nodes only / node-centric / subject-centric), live link traffic, drag-to-pin with persistent positions, adjacency highlighting, info panel that follows the selected node, hide-system / hide-offline / per-node-or-subject hide with restore badge, inline device rename, gravity bias by metric |
 | `dsdl-editor.js` | DSDL custom-type editor: new / edit / new-version form with live preview, fixed-port-ID check, unsaved-draft prompt, compile-state lock. Opened by `dsdl-view.js`, which lends it what it needs of the tab (`DsdlEditor.attach`) |
@@ -195,7 +196,7 @@ Page load → loadSettings() → bind() → updateSemaphores()
 The frontend never blocks on a single source. WebSocket is for live events; REST is for structural snapshots and connection metadata.
 
 Eight views share the same WebSocket and REST data:
-- **Nodes view** — Tabulator table of nodes (with ghost rows, pinned to the bottom, for devices remembered from before that hold no node-ID now; Hide offline in its strip leaves every offline row out), detail panel below with tabs (Publishers, Subscribers, Servers, Clients, Registers, History).
+- **Nodes view** — Tabulator table of nodes (with ghost rows, pinned to the bottom, for devices remembered from before that hold no node-ID now; Hide offline in its strip leaves every offline row out), detail panel below with tabs (Publishers, Subscribers, Servers, Clients, Registers, Sequences, History).
 - **Subjects view** — Tabulator table of all subjects and services across the network. Services can be expanded inline with a node selector and request form. Both views use `services-panel.js` for service interaction but maintain isolated state via the `forSubjects` parameter pattern.
 - **Graph view** — D3 force-directed graph showing device nodes (circles) and subject nodes (diamonds) with directional pub/sub links and animated live-traffic indicators. Three view modes (nodes only / node-centric / subject-centric), drag-to-pin with persistent positions, zoom/pan, adjacency highlighting, hide-system / hide-offline / per-node-or-subject hide with a restore badge, inline device rename, gravity bias by total links / channels / rate / payload.
 - **Compare view** — independent graphs for side-by-side multi-series comparison.
@@ -313,6 +314,7 @@ cynitor/
     services-panel.js       Service interaction UI and persistent history
     registers-panel.js      Register read/write UI
     history-panel.js        Node lifecycle history timeline
+    sequences-panel.js      Saved sequences: steps added by doing them, edited, run and followed
     subjects-panel.js       Subject browser (subjects view) with inline service expansion
     graph-view.js           D3 force-directed network topology
     dsdl-editor.js          DSDL custom-type editor (opened by dsdl-view.js)

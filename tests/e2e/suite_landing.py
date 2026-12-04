@@ -151,7 +151,7 @@ async def _(page):
                     [["severity", "3", "3"], ["timestamp", "5", "5"]]], f"Cards: {card}"
 
 
-@test("History: Cynitor's register writes and firmware updates are rows of the node's history")
+@test("History: Cynitor's register writes and firmware updates are rows of the node's history, naming the sequence of a step")
 async def _(page):
     rows = await page.evaluate("""() => {
         const div = document.createElement('div');
@@ -166,7 +166,11 @@ async def _(page):
             {timestamp_unix: Date.now() / 1000, event_type: 'firmware_update',
              detail: {file: 'motor-1.3.app.bin', client: '192.168.1.20'}},
             {timestamp_unix: Date.now() / 1000, event_type: 'service_call',
-             detail: {service_id: 435, status: 'ok', latency_ms: 12, client: '<i>10.0.0.5</i>'}}]);
+             detail: {service_id: 435, status: 'ok', latency_ms: 12, client: '<i>10.0.0.5</i>'}},
+            {timestamp_unix: Date.now() / 1000, event_type: 'register_write',
+             detail: {name: 'gain', value: '5', read_back: '5', status: 'ok', client: '10.0.0.5', sequence: 'Commission'}},
+            {timestamp_unix: Date.now() / 1000, event_type: 'service_call',
+             detail: {service_id: 435, status: 'ok', latency_ms: 3, sequence: '<b>Set up</b>'}}]);
         return [...div.querySelectorAll('.hist-row')].map((r) =>
             [r.querySelector('.hist-badge').textContent, r.querySelector('.hist-detail').textContent]);
     }""")
@@ -175,7 +179,9 @@ async def _(page):
                     ["Register write", "gain = 5 · not taken by the node"],
                     ["Firmware update", "from motor-1.2.app.bin"],
                     ["Firmware update", "from motor-1.3.app.bin · by 192.168.1.20"],
-                    ["Service call", "svc 435 · ok · 12ms · by <i>10.0.0.5</i>"]], f"Rows: {rows}"
+                    ["Service call", "svc 435 · ok · 12ms · by <i>10.0.0.5</i>"],
+                    ["Register write", 'gain = 5 · by 10.0.0.5 · sequence "Commission"'],
+                    ["Service call", 'svc 435 · ok · 3ms · sequence "<b>Set up</b>"']], f"Rows: {rows}"
 
 
 @test("Log panel shows diagnostics' severity, in time order")

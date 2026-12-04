@@ -1,0 +1,297 @@
+/* ── Sequences tab (sequences-panel.js) ── */
+
+.seq-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+}
+
+.seq-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.seq-total {
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.seq-hint {
+  font-size: 0.75rem;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.seq-toolbar [data-action="new"] {
+  margin-left: auto;
+}
+
+/* ── A sequence ── */
+
+.seq-card-header {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.375rem 0.75rem 0.375rem 0.5rem;
+}
+
+.seq-card-toggle {
+  display: flex;
+  align-items: baseline;
+  gap: 0.625rem;
+  flex: 1;
+  min-width: 0;
+  padding: 0.25rem;
+  border: none;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font-family: var(--sans);
+  text-align: left;
+  cursor: pointer;
+}
+
+.seq-card-toggle:hover {
+  background: var(--surface-hover);
+}
+
+.seq-name {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.seq-count {
+  font-family: var(--mono);
+  font-size: 0.6875rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.seq-actions {
+  display: flex;
+  gap: 0.375rem;
+  flex-shrink: 0;
+}
+
+.seq-steps,
+.seq-run-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.seq-steps {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.seq-step {
+  display: grid;
+  grid-template-columns: 1.5rem 3.5rem minmax(0, 1fr) 5.5rem minmax(0, 1fr) auto;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.25rem 0.75rem;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface);
+}
+
+.seq-step-index {
+  font-family: var(--mono);
+  font-size: 0.6875rem;
+  color: var(--muted);
+  text-align: right;
+}
+
+.seq-step-kind {
+  font-family: var(--mono);
+  font-size: 0.625rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.seq-step-what,
+.seq-step-detail,
+.seq-run-detail {
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.seq-step-detail,
+.seq-run-detail {
+  color: var(--muted);
+}
+
+.seq-step-field {
+  min-width: 0;
+}
+
+.seq-step-tools {
+  display: flex;
+  gap: 0.125rem;
+}
+
+.seq-icon-btn {
+  min-width: 1.5rem;
+  padding: 0.125rem 0.25rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.seq-icon-btn:hover:not(:disabled) {
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.seq-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.seq-card-foot {
+  padding: 0.375rem 0.75rem 0.5rem;
+  background: var(--surface);
+}
+
+/* ── The latest run ── */
+
+.seq-run {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-left: 0.1875rem solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.seq-run-done { border-left-color: var(--ok); }
+.seq-run-failed { border-left-color: var(--error); }
+.seq-run-stopped { border-left-color: var(--warn); }
+
+.seq-run-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.625rem;
+}
+
+.seq-run-title {
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.seq-run-node,
+.seq-run-state {
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.seq-run-checking .seq-run-state,
+.seq-run-running .seq-run-state { color: var(--accent); }
+.seq-run-done .seq-run-state { color: var(--ok); }
+.seq-run-failed .seq-run-state { color: var(--error); }
+.seq-run-stopped .seq-run-state { color: var(--warn); }
+
+.seq-run-head [data-action="stop"] {
+  margin-left: auto;
+  align-self: center;
+}
+
+.seq-run-error {
+  margin: 0.375rem 0 0;
+  font-size: 0.75rem;
+  color: var(--error);
+}
+
+/* Why it was stopped: asked to, or CAN was disconnected; nothing failed. */
+.seq-run-stopped .seq-run-error {
+  color: var(--warn);
+}
+
+.seq-run-steps {
+  margin-top: 0.375rem;
+}
+
+.seq-run-step {
+  display: grid;
+  grid-template-columns: 1rem 1.5rem 3.5rem minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.125rem 0;
+}
+
+.seq-mark {
+  display: flex;
+  justify-content: center;
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.seq-mark .svc-spinner {
+  width: 0.75rem;
+  height: 0.75rem;
+}
+
+.seq-run-step.is-ok .seq-mark { color: var(--ok); }
+.seq-run-step.is-failed .seq-mark,
+.seq-run-step.is-failed .seq-run-detail { color: var(--error); }
+.seq-run-step.is-stopped .seq-mark { color: var(--warn); }
+.seq-run-step.is-skipped .seq-step-what { color: var(--muted); }
+
+/* ── Adding steps: above the node panel's tabs, whichever shows ── */
+
+.seq-adding {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.375rem 0.75rem;
+  border-bottom: 1px solid var(--accent);
+  background: var(--accent-muted);
+  font-size: 0.75rem;
+  color: var(--text);
+}
+
+.seq-adding-text {
+  flex: 1;
+  min-width: 0;
+}
+
+@media (max-width: 48rem) {
+  .seq-card-header {
+    flex-wrap: wrap;
+  }
+
+  .seq-step {
+    grid-template-columns: 1.5rem 3.5rem minmax(0, 1fr) auto;
+  }
+
+  .seq-step .seq-step-type {
+    display: none;
+  }
+
+  .seq-step .seq-step-field {
+    grid-column: 2 / 4;
+    grid-row: 2;
+  }
+
+  .seq-run-step {
+    grid-template-columns: 1rem 1.5rem 3.5rem minmax(0, 1fr);
+  }
+
+  .seq-run-step .seq-run-detail {
+    grid-column: 3 / 5;
+  }
+}

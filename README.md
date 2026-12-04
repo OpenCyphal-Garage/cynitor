@@ -139,6 +139,7 @@ Then connect Cynitor to `vcan0`. There the demo takes options:
 | **Node details** | Click a node: its subjects as live cards, a plot of any numeric field, its services, its registers (read and write), and 30 days of history: restarts, health and mode changes, node-ID conflicts |
 | **Subjects** | Every subject and service on the bus, with its type, rate and when it was last seen. A subject whose type no register names can have it guessed from its messages |
 | **Services** | Call any service from a form built from its type; the call history survives restarts. Nodes that serve `uavcan.node.ExecuteCommand` get Restart, Factory reset and **Update firmware…**, which serves a `.bin` to the node's Cyphal bootloader |
+| **Sequences** | Register writes, checks, service calls and restarts saved to run on a node in a row, so a node is set up (commissioned) the same way each time. Make one by doing it: each write, call and restart that succeeds on the node becomes a step. Every step is checked against the node before the first is sent, and the run stops at the first that fails. Scripts run them through the API too |
 | **Graph** | The network as a graph of nodes and subjects, with live traffic on its links |
 | **Compare** | Any series side by side, in independent graphs: derived series (delta, ratio, moving average, min/max, rate of change), thresholds, markers, drawings, synced crosshairs, export and import |
 | **DSDL** | Every loaded type in a searchable tree, marked when it is seen on the bus. Create, edit and compile your own types |

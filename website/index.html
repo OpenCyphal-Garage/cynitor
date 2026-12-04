@@ -23,6 +23,7 @@
   <link rel="stylesheet" href="./responsive.css" />
   <link rel="stylesheet" href="./overlays.css" />
   <link rel="stylesheet" href="./history-panel.css" />
+  <link rel="stylesheet" href="./sequences-panel.css" />
   <link rel="stylesheet" href="./graph-view.css" />
   <link rel="stylesheet" href="./dsdl-view.css" />
   <link rel="stylesheet" href="./dsdl-editor.css" />
@@ -245,7 +246,12 @@
           <button class="detail-tab" data-tab="servers" role="tab" aria-selected="false">Servers</button>
           <button class="detail-tab" data-tab="clients" role="tab" aria-selected="false">Clients</button>
           <button class="detail-tab" data-tab="registers" role="tab" aria-selected="false">Registers</button>
+          <button class="detail-tab" data-tab="sequences" role="tab" aria-selected="false">Sequences</button>
           <button class="detail-tab" data-tab="history" role="tab" aria-selected="false">History</button>
+        </div>
+        <div class="seq-adding hidden" id="sequenceAdding" role="status">
+          <span class="seq-adding-text" id="sequenceAddingText"></span>
+          <button type="button" class="svc-btn svc-btn-small" id="sequenceAddingDone">Done</button>
         </div>
         <div class="detail-panel-content" id="selectedNodeContent" role="tabpanel">
           <div class="detail-empty">Select a node to inspect details.</div>
@@ -391,6 +397,7 @@
   <script src="./services-panel.js"></script>
   <script src="./registers-panel.js"></script>
   <script src="./history-panel.js"></script>
+  <script src="./sequences-panel.js"></script>
   <script src="./plot.js"></script>
   <script src="./detail-panel.js"></script>
   <script src="./nodes-table.js"></script>

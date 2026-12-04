@@ -111,6 +111,10 @@ const state = {
   serviceCallHistory: [],
   expandedServiceId: null,
   _subjectExpandedServiceId: null,
+  sequences: [],          // the saved sequences, as the Sequences tab last read them (GET /api/sequences)
+  sequenceRun: null,      // the latest run of one, from the server
+  sequenceOpen: null,     // the id of the sequence whose steps show
+  sequenceAdding: null,   // the sequence steps are added to: {id (null until its first step), name, steps, nodeId, saving}
   nodeAliases: {},
   historyTimeRange: '1h',
   activeView: 'nodes',
@@ -943,7 +947,7 @@ const loadSettings = () => {
     state.tableSort = settings.tableSort;
   }
   if (typeof settings.selectedDetailTab === 'string') {
-    const validTabs = ['publishers', 'subscribers', 'servers', 'clients', 'registers', 'history'];
+    const validTabs = ['publishers', 'subscribers', 'servers', 'clients', 'registers', 'sequences', 'history'];
     const tab = settings.selectedDetailTab === 'services' ? 'servers' : settings.selectedDetailTab;
     state.selectedDetailTab = validTabs.includes(tab) ? tab : 'publishers';
   }
