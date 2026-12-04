@@ -755,6 +755,51 @@ class TestRegisterNodesRetry:
         scanner.add_subscriptions.assert_awaited_once_with(42, {1620: "t.T_1_0"})
 
 
+class TestRegisterNodesAfterADeviceLeaves:
+    """A node-ID whose device moved to another node-ID, or was swapped for another device, gets a new
+    NodeInfo (ScannerNode._migrate_node_state, _refresh_info): the next device there is registered too,
+    not taken for the one registered before."""
+
+    @staticmethod
+    def device(up=True):
+        from node_info import NodeInfo
+        node = NodeInfo(node_id=60)
+        node.has_appeared = node.has_registered_ports = up
+        return node
+
+    def make_scanner(self):
+        scanner = MagicMock()
+        scanner.nodes = {60: self.device()}
+        scanner.node_service_types = {}
+        scanner.update_reg_list = AsyncMock(return_value=({2001: "t.T_1_0"}, {}))
+        scanner.add_subscriptions = AsyncMock()
+        scanner.add_servers = AsyncMock()
+        return scanner
+
+    @pytest.mark.asyncio
+    async def test_the_next_device_on_a_vacated_node_id_is_registered(self):
+        from main import register_nodes
+        scanner, registered = self.make_scanner(), set()
+        await register_nodes(scanner, registered)
+        vacated = scanner.nodes[60] = self.device(up=False)  # its device moved to another node-ID
+        await register_nodes(scanner, registered)
+        assert registered == set()
+        vacated.has_appeared = vacated.has_registered_ports = True  # the next device comes up there
+        await register_nodes(scanner, registered)
+        await register_nodes(scanner, registered)  # and is registered once
+        assert registered == {60} and vacated.registered
+        assert scanner.update_reg_list.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_also_when_it_is_up_before_the_loop_looks(self):
+        from main import register_nodes
+        scanner, registered = self.make_scanner(), set()
+        await register_nodes(scanner, registered)
+        scanner.nodes[60] = self.device()  # swapped, the new device already up
+        await register_nodes(scanner, registered)
+        assert registered == {60} and scanner.update_reg_list.await_count == 2
+
+
 class TestAdapterOverflows:
     """Frames an adapter lost, its buffer full, count as dropped (F-042)."""
 

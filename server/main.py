@@ -843,6 +843,13 @@ async def register_nodes(scanner, registered_nodes_set: set[int],
     retry_at = {} if retry_at is None else retry_at
     loop = asyncio.get_running_loop()
     for node in scanner.nodes.values():
+        if node.node_id in registered_nodes_set and not node.registered:
+            # The node-ID has a new NodeInfo: its device moved to another node-ID, or another device
+            # took its place (ScannerNode._migrate_node_state, _refresh_info). What was registered
+            # was the old device's: the next one there is registered afresh.
+            registered_nodes_set.discard(node.node_id)
+            retry_at.pop(node.node_id, None)
+
         if node.has_disappeared and node.node_id in registered_nodes_set:
             registered_nodes_set.discard(node.node_id)
             scanner.cleanup_subscriptions(node.node_id)
@@ -878,6 +885,7 @@ async def register_nodes(scanner, registered_nodes_set: set[int],
 
         retry_at.pop(node.node_id, None)
         registered_nodes_set.add(node.node_id)
+        node.registered = True
         logger.info(
             f"Node {node.node_id} registered with publishers: {dsdl_pub_messages} "
             f"and servers: {dsdl_srv_messages}"
