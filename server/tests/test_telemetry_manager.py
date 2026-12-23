@@ -208,3 +208,11 @@ class TestNodesInfo:
             {"unique_id_hex": "ab12", "name": "org.example.ghost", "previous_node_ids": [37], "snapshot": {"uptime": 5}}]
         ghost = manager.get_all_nodes_info()["nodes"]["uid:ab12"]
         assert (ghost["health"], ghost["mode"]) == (None, None)
+
+    def test_a_node_never_seen_has_no_services_to_tell_of(self, manager, mock_scanner):
+        # The scanner has an entry for each node-ID there is: the API answered that such a node serves nothing.
+        mock_scanner.all_nodes = {42: NodeInfo(node_id=42), 43: NodeInfo(node_id=43)}
+        mock_scanner.all_nodes[43].has_appeared = True
+        mock_scanner.get_service_schema.return_value = []
+        assert manager.get_service_schema(42) is None
+        assert manager.get_service_schema(43) == {"node_id": 43, "services": []}
