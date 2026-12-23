@@ -716,7 +716,7 @@ class TestServiceCallFields:
             _MODEL_ = types.SimpleNamespace(fields=[types.SimpleNamespace(name="x"), types.SimpleNamespace(name="y")])
 
         class Request:
-            _MODEL_ = types.SimpleNamespace(attributes=[
+            _MODEL_ = types.SimpleNamespace(fields_except_padding=[
                 types.SimpleNamespace(name="point", data_type=MagicMock(spec=CompositeType)),
             ])
 
@@ -767,7 +767,7 @@ class TestExecuteCommand:
         info.server_ServiceIDs = [435]
         node.all_nodes = {42: info}
         node.node_service_types, node.service_metadata = {}, {}
-        request = types.SimpleNamespace(_MODEL_=types.SimpleNamespace(attributes=[
+        request = types.SimpleNamespace(_MODEL_=types.SimpleNamespace(fields_except_padding=[
             types.SimpleNamespace(name="command", data_type="saturated uint16"),
             types.SimpleNamespace(name="parameter", data_type="saturated uint8[<=255]"),
         ]))

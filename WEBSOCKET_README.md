@@ -921,6 +921,8 @@ Response:
 }
 ```
 
+`request_fields` are the fields a call can set; the type's constants and padding are not among them.
+
 Returns `404` if the node is not found, `503` if CAN is not connected.
 
 **Invoke a service on a node:**
