@@ -5,7 +5,7 @@ gone, the server binary is the product, so the version lives here. The
 release workflow greps this file and refuses to build a tag that disagrees.
 """
 
-__version__ = "1.7.0"
+__version__ = "1.7.1"
 
 # The version of the protocol that spec/ describes, which GET /api/status answers;
 # spec/README.md says what raises it. tests/integration/spec_walk.py holds the two equal.
