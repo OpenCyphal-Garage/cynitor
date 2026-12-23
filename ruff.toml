@@ -1,4 +1,5 @@
 # Lint: what is surely wrong (syntax errors, undefined names, unused imports
-# and variables). CI runs `ruff check server tools tests`; style is not checked.
+# and variables). CI runs `ruff check server tools tests mcp_server`; style is
+# not checked.
 [lint]
 select = ["E9", "F"]

@@ -1,121 +1,45 @@
 # Cynitor MCP Server Adapter
 
-An [MCP](https://modelcontextprotocol.io/) (Model Context Protocol) server that wraps Cynitor's REST API, so AI agents can monitor and interact with a Cyphal/CAN bus through natural language.
+An [MCP](https://modelcontextprotocol.io/) (Model Context Protocol) server with which an AI agent looks at a Cyphal/CAN bus through Cynitor. It has 11 tools, and all of them only read.
 
 ## What This Does
 
-The adapter runs as a separate process alongside the Cynitor server. It translates MCP tool calls into Cynitor REST API calls, letting an AI agent (Claude, or any MCP-compatible client) do things like:
+The adapter runs as a process of its own beside the Cynitor server and turns an agent's tool calls into requests to Cynitor's REST API. An agent (Claude, or any other MCP client) can then answer questions such as:
 
 - "What nodes are on the bus?" → `list_nodes` → `GET /api/nodes`
-- "Read the registers of node 42" → `get_node_registers(42)` → `GET /api/registers/42`
-- "Save the last 30 seconds of telemetry" → `quick_save("glitch", 30)` → `POST /api/recordings/quick`
+- "How is node 42 configured?" → `get_node_registers(42)` → `GET /api/registers/42`
+- "Did anything restart in the last hour?" → `get_bus_events("1h", ["restart_suspected"])` → `GET /api/nodes/events`
 
-The adapter does **not** replace the dashboard or the REST API. It is a thin layer on top of them.
+It does **not** replace the dashboard or the REST API. It is a thin layer on top of them.
 
-## Architecture
+## Install
 
-```
-AI Agent (Claude)
-    ↓ MCP (stdio)
-MCP Server (this)
-    ↓ HTTP (localhost)
-Cynitor Server
-    ↓ CAN
-Cyphal Network
+Needs Python 3.10 or newer. From a checkout of this repository, on Linux or macOS:
+
+```bash
+cd mcp_server
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
 ```
 
-- **Transport**: stdio (Claude launches the process, talks over stdin/stdout)
-- **HTTP client**: httpx.AsyncClient talking to Cynitor's REST API
-- **SDK**: FastMCP from the `mcp` Python package
-- **Process model**: separate from Cynitor — no shared imports, no coupling to pycyphal or the CAN session lifecycle
-
-## Tools (v1)
-
-19 tools grouped by what an AI agent needs to do with a CAN bus. These are **not** a 1:1 mapping of Cynitor's 67 REST endpoints — related calls are grouped into AI-friendly tools with clear descriptions.
-
-### Connection & Status
-
-| Tool | Parameters | What it does |
-|------|-----------|--------------|
-| `get_status` | — | Bus state, interface, utilization, own node-ID. The tool the AI calls first to orient itself. |
-| `connect_can` | `interface`, `bitrate?`, `data_bitrate?`, `listen_only?`, `no_commands?` | Connect to a CAN interface (SocketCAN name, adapter spec, or `sim:classic`/`sim:fd`). |
-| `disconnect_can` | — | Disconnect from CAN. |
-
-### Node Discovery & Configuration
-
-| Tool | Parameters | What it does |
-|------|-----------|--------------|
-| `list_nodes` | `limit?` | All discovered nodes: node-ID, name, health, mode, uptime, port counts. |
-| `get_node_detail` | `node_id` | Everything about one node: identity, health, publishers with latest values, subscribers, servers, clients. |
-| `get_node_registers` | `node_id` | All registers of a node (sends register-read requests on the bus). |
-| `set_node_register` | `node_id`, `name`, `value`, `type` | Write a register value on a node. |
-
-### Messages & Subjects
-
-| Tool | Parameters | What it does |
-|------|-----------|--------------|
-| `get_latest_subject` | `subject_id` | Last decoded message on a subject: attributes, publisher, type, rate. |
-| `set_subject_type` | `subject_id`, `type_name` | Tell Cynitor how to decode a subject (full DSDL name). |
-| `guess_subject_type` | `subject_id` | Listen to a subject for 3 seconds and rank the DSDL types that fit. |
-
-### Services
-
-| Tool | Parameters | What it does |
-|------|-----------|--------------|
-| `get_node_services` | `node_id` | Services a node exposes, with request/response schemas. |
-| `call_service` | `node_id`, `service_id`, `attributes?` | Invoke a Cyphal service on a node (e.g. GetInfo, ExecuteCommand). |
-
-### History & Events
-
-| Tool | Parameters | What it does |
-|------|-----------|--------------|
-| `get_bus_events` | `range?`, `types?`, `limit?` | Recent lifecycle events across all nodes (appeared, disappeared, health changes, restarts). |
-| `get_node_history` | `node_id`, `range?`, `types?`, `limit?` | Event history for one specific node. |
-
-### Recordings
-
-| Tool | Parameters | What it does |
-|------|-----------|--------------|
-| `list_recordings` | — | All recordings with status, event count, duration. |
-| `start_recording` | `name`, `max_length_seconds?`, `max_events?` | Start capturing bus events. |
-| `stop_recording` | `recording_id` | Stop a recording. |
-| `quick_save` | `name`, `last_seconds` | Save the last N seconds of history retroactively ("save what just happened"). |
-
-### DSDL
-
-| Tool | Parameters | What it does |
-|------|-----------|--------------|
-| `lookup_dsdl_type` | `full_name` | Type definition: fields, their types and ranges, fixed port-ID. |
-
-### Planned for v2
-
-CAN adapter listing, transport diagnostics, server logs, DSDL namespace browsing and compilation, custom DSDL authoring, firmware management, test nodes, raw CAN logs, replay control, recording export, service call history, identity map management.
-
-## Real-Time Telemetry
-
-MCP is request-response. Cynitor's live telemetry streams over a WebSocket at hundreds of messages per second — this does not map to MCP's model. The adapter handles this by offering snapshot tools (`get_latest_subject`, `get_node_detail`) rather than a continuous feed. The dashboard remains the right tool for watching the bus in real time.
-
-If MCP gains a streaming primitive in the future, the adapter can add a telemetry subscription tool.
-
-## Configuration
-
-Two environment variables:
-
-| Variable | Default | Purpose |
-|----------|---------|---------|
-| `CYNITOR_URL` | `http://127.0.0.1:8080` | Cynitor server base URL |
-| `CYNITOR_AUTH_TOKEN` | *(empty)* | Bearer token, if Cynitor requires one |
+On Windows it is `py -m venv .venv` and `.venv\Scripts\pip install -r requirements.txt`, and the interpreter named below is `.venv\Scripts\python.exe`.
 
 ### Claude Code
 
-Add `.mcp.json` at the repo root:
+Still in `mcp_server/`:
+
+```bash
+claude mcp add cynitor -- "$PWD/.venv/bin/python" "$PWD/server.py"
+```
+
+or in a project's `.mcp.json`, with absolute paths:
 
 ```json
 {
   "mcpServers": {
     "cynitor": {
-      "command": "python3",
-      "args": ["mcp_server/server.py"],
+      "command": "/path/to/cynitor/mcp_server/.venv/bin/python",
+      "args": ["/path/to/cynitor/mcp_server/server.py"],
       "env": {
         "CYNITOR_URL": "http://127.0.0.1:8080"
       }
@@ -126,56 +50,103 @@ Add `.mcp.json` at the repo root:
 
 ### Claude Desktop
 
-Add to `~/.claude/claude_desktop_config.json` under `mcpServers`, same shape.
+The same `mcpServers` entry goes in `claude_desktop_config.json`, which is in `~/Library/Application Support/Claude/` on macOS and in `%APPDATA%\Claude\` on Windows. Quit Claude Desktop completely and open it again.
 
-## Dependencies
+### Try it without hardware
+
+Start Cynitor on its simulated bus, `python3 main.py --can sim:classic` in `server/`, and ask the agent what is on the CAN bus.
+
+### Configuration
+
+Two environment variables, set where the agent's client starts the adapter (`env` above, or `-e NAME=value` after the name in `claude mcp add`):
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `CYNITOR_URL` | `http://127.0.0.1:8080` | Where Cynitor runs |
+| `CYNITOR_AUTH_TOKEN` | *(empty)* | Cynitor's token, if it was started with one |
+
+## Tools
+
+| Tool | Parameters | What it tells |
+|------|-----------|--------------|
+| `get_status` | — | Whether and how Cynitor is connected to a CAN bus, the bus load, errors, losses. The tool an agent calls first. |
+| `list_nodes` | `limit?` | The nodes, online and offline: node-ID, name, health, mode, uptime, version, port counts. |
+| `get_node_detail` | `node_id` | Everything about one node: identity, health, its latest message on each subject, what it subscribes to, serves and calls. |
+| `get_node_registers` | `node_id` | A node's registers: name, value, type, writable or not. Sends read requests on the bus. |
+| `get_latest_subject` | `subject_id` | The latest message on a subject, decoded: values, publisher, type, rate, age. |
+| `guess_subject_type` | `subject_id` | Which DSDL types fit a subject whose type is not known. Listens for 3 seconds. |
+| `get_node_services` | `node_id` | The services a node serves, with the fields of their requests. |
+| `get_bus_events` | `range?`, `types?`, `limit?` | What happened on the bus: nodes that appeared, went offline, restarted, changed health, share a node-ID. |
+| `get_node_history` | `node_id`, `range?`, `types?`, `limit?` | The same for one node. |
+| `list_recordings` | — | The recordings Cynitor keeps, and which are running. |
+| `lookup_dsdl_type` | `full_name` | A type's definition in DSDL: fields, units, comments, fixed port-ID. |
+
+These are **not** a 1:1 mapping of Cynitor's REST endpoints: related calls are grouped into what an agent asks for.
+
+## Read Only
+
+Each tool is marked read-only for the agent's client (`readOnlyHint`), and the adapter sends `GET` requests only. What that does and does not give:
+
+- **It limits the adapter, not the agent.** An agent that may also run commands on the computer can call Cynitor's API without it. For a bus that must not be changed, start Cynitor with `--no-commands`: the server then refuses register writes, service calls and firmware updates, whoever asks for them.
+- **Reading registers is not silent.** `get_node_registers` has Cynitor send requests to the node. With `--listen-only`, Cynitor sends nothing and refuses them.
+- **What devices send is data.** Names, register values and messages reach the agent quoted and escaped, and it is told not to take them for instructions. That makes it harder for a device to talk an agent into something, not impossible.
+
+## Architecture
 
 ```
-mcp[cli]>=1.0
-httpx>=0.27
+AI agent (Claude)
+    ↓ MCP (stdio)
+MCP server (this)
+    ↓ HTTP (localhost)
+Cynitor server
+    ↓ CAN
+Cyphal network
 ```
 
-Python 3.10+. Runs in its own process — no conflict with pycyphal, aiohttp, or anything in `server/requirements.txt`.
-
-## File Structure
+- **Transport**: stdio. The agent's client starts the process and talks to it over stdin and stdout.
+- **SDK**: `MCPServer` of the official [Python SDK](https://github.com/modelcontextprotocol/python-sdk), version 2 (called FastMCP in version 1).
+- **HTTP client**: `httpx2`, which the SDK brings along.
+- **Process**: separate from Cynitor. No shared imports, nothing of pycyphal or the CAN session.
 
 ```
 mcp_server/
-    __init__.py
-    server.py            # FastMCP instance + all tool definitions
-    client.py            # CynitorClient: thin httpx wrapper
+    server.py            # the MCP server and its tools, a function each
+    client.py            # CynitorClient: GET requests, and errors an agent can act on
     requirements.txt
     tests/
-        __init__.py
         test_tools.py
 ```
 
-Three real files. Every tool is a decorated function in `server.py`. No subdirectories, no abstractions.
+### Design Decisions
 
-## Design Decisions
+**Not 1:1 with the endpoints.** They serve a dashboard that polls every second. An agent asks questions: `get_node_detail` combines four calls into "tell me everything about node 42".
 
-**Not 1:1 endpoint mapping.** The 67 endpoints serve a real-time dashboard that polls every second. An AI agent asks questions. `get_node_detail` combines 2-3 API calls into "tell me everything about node 42" because that is how an AI thinks.
+**Formatted text, not raw JSON.** The tools answer in compact, readable lines. Long lists and values are cut, and the text says so, where cut JSON would no longer parse.
 
-**Formatted text, not raw JSON.** MCP tools can return text or structured content. The adapter returns compact, readable summaries. This also lets it truncate large outputs (100+ nodes) without the AI parsing incomplete JSON.
+**A separate process.** The server imports pycyphal, python-can and aiohttp, which take seconds to load. With HTTP between them, the adapter can restart without touching the CAN session, and the other way round.
 
-**Separate process.** Cynitor's server imports pycyphal, python-can, and aiohttp — a dependency tree that takes seconds to load. The HTTP boundary means the MCP server can restart without touching the CAN session, and vice versa.
+**stdio first.** It needs no network setup and works with Claude Code and Claude Desktop as it is. Streamable HTTP can follow if a remote MCP client needs it.
 
-**stdio transport first.** Zero networking config, works with Claude Desktop and Claude Code out of the box. Streamable HTTP can be added later if a remote MCP client needs it.
+## What Comes Next
+
+Planned in this order, after the discussion in the [forum thread](https://forum.opencyphal.org/t/proposal-a-formal-implementation-independent-specification-for-the-cynitor-server-protocol/2895):
+
+1. **A token that can only monitor.** Cynitor itself refuses it everything else, with a 403, so that the limit holds whatever the agent runs.
+2. **Live data.** Cynitor's telemetry is a WebSocket stream of hundreds of messages a second, which must not pass through a tool call: it would fill the agent's context. A tool will say instead how to subscribe and what the messages look like, for a program the agent writes to read and filter. Until then `get_latest_subject` and `get_node_detail` give snapshots, and the dashboard remains the place to watch the bus.
+3. **Tools that change things**: `connect_can`, `disconnect_can`, `set_node_register`, `set_subject_type`, `call_service`, `start_recording`, `stop_recording`, `quick_save`. None is released before Cynitor has OAuth, with roles that the server enforces: `monitor` (read only), `operate` (take part in the system's operation) and `manage` (registers, parameters, firmware).
+
+A formal specification of the server's protocol is to grow out of what the adapter turns out to need. It should not take every payload for DSDL, which Cyphal v1.1 is to leave out of its own specification.
 
 ## Testing
 
 ```bash
-# Unit tests (mocked HTTP)
-cd mcp_server && python -m pytest tests/ -v
+# Unit tests, Cynitor's API mocked: in mcp_server/, with pytest installed
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests/ -v
 
-# Interactive testing with MCP Inspector
-mcp dev mcp_server/server.py
-# → opens Inspector at http://localhost:6274
+# Every tool on a real Cynitor and its simulated bus: in the repository root,
+# with server/requirements.txt installed too. It starts and stops the server.
+python3 tests/integration/mcp_walk.py
 
-# Needs a running Cynitor server (simulated bus is enough)
-cd server && python3 main.py --can sim:classic
+# By hand, in the MCP Inspector (needs Node.js and a running Cynitor)
+npx @modelcontextprotocol/inspector .venv/bin/python server.py
 ```
-
-## Status
-
-This is a proposal. The tool list and design are open for discussion. See the [OpenCyphal forum thread](https://forum.opencyphal.org/t/proposal-a-formal-implementation-independent-specification-for-the-cynitor-server-protocol/2895) for context.
