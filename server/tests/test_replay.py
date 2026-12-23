@@ -11,7 +11,9 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
+import main
 from replay import ReplayManager, _row_to_event
+from telemetry_manager import TelemetryManager
 from websocket_server import WebSocketServer
 from log_store import InMemoryLogStore
 
@@ -437,6 +439,40 @@ async def rest_client(replay_db):
     async with TestClient(TestServer(server.app)) as c:
         server._running = True
         yield c, session
+
+
+class TestAStreamThatIsOpenAlready:
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("after_a_can_session", [False, True])
+    async def test_it_gets_a_replay_from_its_first_event(self, tmp_path, after_a_can_session):
+        session = main.CANSession(data_dir=tmp_path)
+        events = await session.ensure_event_logger()
+        for i in range(5):
+            _insert_event(events.db_path, rec_id=1, t_unix=10.0 + i / 10, subject_id=100 + i)
+        if after_a_can_session:
+            session.telemetry = TelemetryManager(MagicMock())
+        server = WebSocketServer(session=session, host="127.0.0.1", port=0, log_store=InMemoryLogStore())
+        got = []
+
+        async def until_it_ended(ws):
+            while (message := await ws.receive_json()).get("type") != "replay_ended":
+                if "subject_id" in message:
+                    got.append(message["subject_id"])
+
+        async with TestClient(TestServer(server.app)) as client:
+            server._running = True
+            async with client.ws_connect("/ws") as ws:
+                await ws.send_json({"type": "ping"})
+                await ws.receive_json()  # its handler looks for something to stream by now
+                await session._stop_telemetry()
+                await client.post("/api/replay/start", json={"recording_id": 1, "speed": 50})
+                try:
+                    await asyncio.wait_for(until_it_ended(ws), timeout=5)
+                except asyncio.TimeoutError:
+                    got.append("no end")
+        await session._stop_event_logger()
+        assert got == [100, 101, 102, 103, 104]
 
 
 class TestReplayRestRoutes:

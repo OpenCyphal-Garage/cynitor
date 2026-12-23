@@ -8,8 +8,10 @@ through the WebSocket.
 """
 
 import asyncio
+import logging
 import pytest
 from unittest.mock import AsyncMock, MagicMock
+from aiohttp import ClientConnectionResetError
 from aiohttp.test_utils import TestClient, TestServer
 
 from websocket_server import WebSocketServer
@@ -53,6 +55,7 @@ def _make_session_with_telemetry():
     session.can_data_bitrate = None
     session.can_fd = False
     session.replay = None
+    session.new_source = asyncio.Event()
     session.event_logger = None
     session.connect = AsyncMock()
     session.disconnect = AsyncMock()
@@ -208,3 +211,13 @@ class TestClientLifecycle:
             msg2 = await _recv_event(ws2)
             assert msg1["subject_id"] == 7509
             assert msg2["subject_id"] == 7509
+
+
+async def test_a_client_that_leaves_is_no_error(server, caplog):
+    ws = MagicMock(closed=False, send_json=AsyncMock(side_effect=ClientConnectionResetError("Cannot write to closing transport")))
+    queue = asyncio.Queue()
+    queue.put_nowait(_telemetry_event(100))
+    server._running = True
+    server.client_filters[ws] = {}
+    assert await server._consume_and_send(ws, queue) is False
+    assert [r.message for r in caplog.records if r.levelno >= logging.ERROR] == []

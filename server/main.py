@@ -204,6 +204,12 @@ class CANSession:
         # vs replay based on which is non-None, and connect()/start_replay()
         # refuse to run while the other side is active.
         self.replay: Optional["ReplayManager"] = None
+        self.new_source = asyncio.Event()  # see _wake_streams
+
+    def _wake_streams(self) -> None:
+        """Have the open streams that wait for telemetry or a replay follow the new one now, so they miss nothing of its start."""
+        self.new_source.set()
+        self.new_source = asyncio.Event()
 
     @property
     def is_running(self) -> bool:
@@ -327,6 +333,7 @@ class CANSession:
 
                 logger.info("Initializing TelemetryManager...")
                 self.telemetry = TelemetryManager(self.scanner)
+                self._wake_streams()
                 await self.telemetry.start()
                 stack.push_async_callback(self._stop_telemetry)
 
@@ -698,6 +705,7 @@ class CANSession:
             self.replay = None
 
         self.replay._on_finish = _on_finish
+        self._wake_streams()
         try:
             return await self.replay.start(start_offset_s=start_offset_s)
         except Exception:

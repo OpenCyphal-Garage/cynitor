@@ -458,10 +458,12 @@ class WebSocketServer(CanApi, RawLogsApi, TestNodesApi, FirmwareApi, NodesApi, R
                             pass
                     break
 
+                new_source = asyncio.create_task(self.session.new_source.wait())
                 done, _ = await asyncio.wait(
-                    [recv_task], timeout=1.0
+                    [recv_task, new_source], timeout=1.0, return_when=asyncio.FIRST_COMPLETED
                 )
-                if done:
+                new_source.cancel()
+                if recv_task in done:
                     break
 
             if not recv_task.done():
@@ -527,6 +529,8 @@ class WebSocketServer(CanApi, RawLogsApi, TestNodesApi, FirmwareApi, NodesApi, R
                 continue  # no events in the last second; loop back and re-check ws.closed
             except asyncio.CancelledError:
                 break
+            if event is None:  # the CAN session ended
+                return True
 
             # End-of-session sentinel from ReplayManager: forward to the
             # client (so the UI can switch back to idle / re-fetch state)
@@ -551,7 +555,7 @@ class WebSocketServer(CanApi, RawLogsApi, TestNodesApi, FirmwareApi, NodesApi, R
                     self._WS_SEND_TIMEOUT,
                 )
                 break
-            except asyncio.CancelledError:
+            except (asyncio.CancelledError, ConnectionResetError):  # the latter: the client left
                 break
             except Exception as e:
                 logger.error("Error sending to client: %s", e)
