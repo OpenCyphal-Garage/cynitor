@@ -654,6 +654,17 @@ class TestRestartOrNodeIdConflict:
         heartbeats(node, 51, 1002)
         assert [e[0] for e in node.events] == ["node_id_conflict", "node_id_conflict"]
 
+    @pytest.mark.parametrize("uptimes, events", [((1001, 1002), []), ((1, 2), ["restart_suspected"])])
+    def test_a_node_that_moves_from_a_node_id_that_another_takes(self, uptimes, events):
+        """The other's heartbeat came from its old node-ID: no conflict on the new one; a restart meanwhile still is one."""
+        node = make_event_node()
+        node.active_publishers, node.node_service_types, node.service_metadata, node.service_clients = {}, {}, {}, {}
+        node._prev_health, node._prev_mode, node._prev_ports, node.all_nodes = {}, {}, {}, {}
+        heartbeats(node, 1000, 0)
+        node._migrate_node_state(42, 43, "a1")
+        heartbeats(node, *uptimes, node_id=43)
+        assert [e[0] for e in node.events] == ["node_id_migration", *events]
+
     def test_early_uptime_drop_is_not_judged(self):
         node = make_event_node()
         heartbeats(node, 3, 0, 1)  # uptime too small to tell anything

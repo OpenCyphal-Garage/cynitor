@@ -992,7 +992,11 @@ class ScannerNode(ScannerRegisters, ScannerServices):
             if client:
                 client.close()
 
-        for tracker in (self._prev_health, self._prev_mode, self._prev_uptime, self._uptime_before_drop):
+        # A drop of the uptime that is not judged yet may be another node's, which took the old node-ID.
+        uptime = self._uptime_before_drop.pop(old_node_id, None)
+        if uptime is not None:
+            self._prev_uptime[old_node_id] = uptime
+        for tracker in (self._prev_health, self._prev_mode, self._prev_uptime):
             val = tracker.pop(old_node_id, None)
             if val is not None:
                 tracker[new_node_id] = val
