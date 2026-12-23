@@ -710,6 +710,14 @@ class TestSubjectTypes:
         assert node.subject_types[1620] == "ns.U_1_0" and node.events == []
 
 
+class TestClientInfo:
+    def test_a_standard_service_has_its_type(self):
+        node = make_event_node()
+        node.node_service_types = {}
+        node.all_nodes = {42: types.SimpleNamespace(has_appeared=True, has_clients=True, client_ServiceIDs=[408, 123])}
+        assert [(c["service_id"], c["full_type"]) for c in node.get_client_info(42)] == [(408, "uavcan.file.Read_1_1"), (123, None)]
+
+
 class TestDiagnosticSubscriptionIsPermanent:
     def test_cleanup_keeps_it_but_drops_others(self):
         node = make_event_node()
