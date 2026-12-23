@@ -601,6 +601,33 @@ async def _(page):
     await page.wait_for_function(silent, timeout=6000)
 
 
+@test("Tables: Subjects lists what a device sends that names no ports, as a Cyphal v1.1 one, while it is heard")
+async def _(page):
+    row = "(subjectsTabulator.getRow('sub:1234') || null)"
+    TABLES_PAYLOAD["body"] = {**TABLES_NODES, "subject_types": {}}
+    await page.locator("#viewTabSubjects").click()
+    # Counted at first, as Cynitor does while it decodes on demand, then decoded, as once the user set its type.
+    await page.evaluate("""() => { window.e2ePinned = {decoded: false}; e2ePinned.timer = setInterval(() => cacheEvent({
+        subject_id: 1234, publisher_node_id: 77, rate: 5, subject_rate: 5, timestamp_unix: Date.now() / 1000,
+        ...(e2ePinned.decoded ? {message_type: 'Real32_1_0', payload_bytes: 4, attributes: [{attribute: 'value', value: 1}]}
+            : {message_type: null, payload_bytes: null, attributes: [], undecoded: true})}), 200); }""")
+    try:
+        await page.wait_for_function(row, timeout=3000)
+        kind, node, rate = [await page.evaluate(_cell("subjectsTabulator", "sub:1234", field))
+                            for field in ("messageType", "publishers", "rate")]
+        assert kind.startswith("type unknown") and (node, rate) == ("77", "5.0 Hz"), f"Subject 1234 shows {kind}, {node}, {rate}"
+        missed = await page.evaluate(f"""async () => {{ let missed = 0; e2ePinned.decoded = true;
+            for (let i = 0; i < 30; i++) {{ await new Promise((r) => setTimeout(r, 100)); missed += !{row}; }}
+            return missed; }}""")
+        assert not missed, f"Its row was gone {missed} times of 30, as the node list was asked for"
+        points = await page.evaluate("state.subjectHistory.get('1234:value').length")
+        assert points > 10, f"Its plot has {points} points after 3 s at 5 Hz"
+    finally:
+        TABLES_PAYLOAD["body"] = TABLES_NODES
+        await page.evaluate("clearInterval(e2ePinned.timer)")
+    await page.wait_for_function(f"!{row}", timeout=6000)
+
+
 @test("Tables: a table scrolled down is still there after a tab switch")
 async def _(page):
     # Enough nodes, each with a subject of its own, to scroll both tables.

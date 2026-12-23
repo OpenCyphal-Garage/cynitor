@@ -1,5 +1,6 @@
 // Subjects view — shows all active subjects/services on the bus.
-// Derives data from state.latestNodesPayload (port lists) and state.latestBySubject (telemetry).
+// Derives data from state.latestNodesPayload (port lists), and from state.latestBySubject and
+// state.latestByNode (telemetry).
 
 let subjectsTabulator = null;
 let _subjectsTableReady = false;
@@ -95,19 +96,17 @@ const buildSubjectsRows = () => {
 
   const subjectMap = new Map();
   const serviceMap = new Map();
+  const subjectInfo = (sid) => {
+    if (!subjectMap.has(sid)) subjectMap.set(sid, { publishers: [], subscribers: [] });
+    return subjectMap.get(sid);
+  };
 
   for (const node of Object.values(nodes)) {
     if (node.has_disappeared) continue;
     const nid = node.node_id;
 
-    for (const sid of node.publishers || []) {
-      if (!subjectMap.has(sid)) subjectMap.set(sid, { publishers: [], subscribers: [] });
-      subjectMap.get(sid).publishers.push(nid);
-    }
-    for (const sid of node.subscribers || []) {
-      if (!subjectMap.has(sid)) subjectMap.set(sid, { publishers: [], subscribers: [] });
-      subjectMap.get(sid).subscribers.push(nid);
-    }
+    for (const sid of node.publishers || []) subjectInfo(sid).publishers.push(nid);
+    for (const sid of node.subscribers || []) subjectInfo(sid).subscribers.push(nid);
     for (const sid of node.servers || []) {
       if (!serviceMap.has(sid)) serviceMap.set(sid, { servers: [], clients: [] });
       serviceMap.get(sid).servers.push(nid);
@@ -115,6 +114,14 @@ const buildSubjectsRows = () => {
     for (const sid of node.clients || []) {
       if (!serviceMap.has(sid)) serviceMap.set(sid, { servers: [], clients: [] });
       serviceMap.get(sid).clients.push(nid);
+    }
+  }
+  // A device that names no ports, as a Cyphal v1.1 one, publishes what is heard from it.
+  for (const [nid, events] of state.latestByNode) {
+    if (isNodeDisappeared(nid)) continue;
+    for (const [sid, event] of events) {
+      if (!isEventFresh(event) || subjectMap.get(sid)?.publishers.includes(nid)) continue;
+      subjectInfo(sid).publishers.push(nid);
     }
   }
 

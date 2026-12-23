@@ -228,8 +228,11 @@ there, which a Classic-only controller answers with error frames.
 Cynitor speaks Cyphal v1.0. Cyphal v1.1 (in draft) uses a frame format v1.0
 does not have, so a v1.1 device would just look silent. Cynitor notices that
 traffic and says so under the CAN status: which nodes send it, and on hover
-how much, and on which subject-IDs. To see such a device's data, pin its
-topics to v1.0 subject-IDs on the device (`name#1234`).
+how much, and on which subject-IDs.
+
+To see such a device's data, pin its topics to v1.0 subject-IDs on the device
+(`name#1234`) and tick **Decode on demand** in the dashboard: the **Subjects**
+view then lists them. Click each to set its type, which Cynitor remembers.
 
 ## Options
 
