@@ -104,6 +104,24 @@ Unauthenticated requests get `HTTP 401 {"error": "missing or invalid token"}`. W
 
 When a terminal is attached, the server prints the token once at startup so it can be copied into the dashboard. It is written straight to stderr rather than logged: the log buffer is served through `/api/logs` and rendered in the dashboard's log panel, and a service manager captures stdout into the system journal, so logging it would scatter copies. Runs without a terminal, which is every supervised run, print nothing.
 
+#### A token that can only monitor
+
+`CYNITOR_MONITOR_TOKEN` (`monitor-token` in `cynitor.toml`) is a second token, for whoever may look but not change anything, such as an AI agent (see [mcp_server/README.md](mcp_server/README.md)). It is presented as the first one is, and opens every `GET` and the `/ws` stream. The server refuses it every other method:
+
+```http
+HTTP/1.1 403 Forbidden
+Content-Type: application/problem+json; charset=utf-8
+WWW-Authenticate: Bearer error="insufficient_scope"
+
+{"type": "about:blank", "title": "Forbidden", "status": 403,
+ "detail": "This token can only monitor: it reads, and changes nothing",
+ "error": "This token can only monitor: it reads, and changes nothing"}
+```
+
+The body is a problem as RFC 9457 defines it, with the same text once more in `error`, where every other error of this API has it. The token limits nothing by itself, as a server without `CYNITOR_AUTH_TOKEN` lets everyone do everything: set alone, or to the same value, it is refused at start (exit 2).
+
+Reading may still send on the bus: `GET /api/registers/{node_id}` asks the node for its registers. Only `--listen-only` keeps Cynitor silent.
+
 #### Browser origin policy
 
 The API commands nodes on the bus, and any website a user visits could otherwise send requests to `localhost:8080` through their browser. So requests to `/ws`, `/api` and `/api/...` are refused with `HTTP 403 {"error": "cross-origin request refused"}` when their `Origin` header names any page other than:

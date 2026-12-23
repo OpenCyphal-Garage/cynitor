@@ -1179,9 +1179,12 @@ async def main(can_iface: Optional[str] = None, force_compile: bool = False, bin
     # the token. When unset, the server runs open. Strongly recommended
     # whenever --bind 0.0.0.0 is used.
     auth_token = os.environ.get("CYNITOR_AUTH_TOKEN", "").strip() or None
-    if auth_token is not None and len(auth_token) < 16:
-        logger.warning("CYNITOR_AUTH_TOKEN is %d characters long: a short token can be guessed. "
-                       "Use a long random one, such as $(openssl rand -hex 24)", len(auth_token))
+    # A second one that can only look: a request that would change something gets a 403.
+    monitor_token = os.environ.get("CYNITOR_MONITOR_TOKEN", "").strip() or None
+    for name, token in (("CYNITOR_AUTH_TOKEN", auth_token), ("CYNITOR_MONITOR_TOKEN", monitor_token)):
+        if token is not None and len(token) < 16:
+            logger.warning("%s is %d characters long: a short token can be guessed. "
+                           "Use a long random one, such as $(openssl rand -hex 24)", name, len(token))
 
     ws_server = WebSocketServer(
         session=session,
@@ -1190,6 +1193,7 @@ async def main(can_iface: Optional[str] = None, force_compile: bool = False, bin
         log_store=_log_store,
         dsdl_manager=dsdl_mgr,
         auth_token=auth_token,
+        monitor_token=monitor_token,
         # Serve the dashboard too, so deploying to a server is one binary and
         # clients need only a browser. --no-frontend turns that off for
         # API-only deployments, and a checkout without website/ is API-only
@@ -1209,6 +1213,8 @@ async def main(can_iface: Optional[str] = None, force_compile: bool = False, bin
     logger.info("=" * 60)
     logger.info("Bound to:    %s", bound_address(bind, port))
     logger.info("Auth:        %s", "token required (CYNITOR_AUTH_TOKEN set)" if auth_token else "OPEN (no token)")
+    if auth_token and monitor_token:
+        logger.info("             CYNITOR_MONITOR_TOKEN is set too: it can only look")
     logger.info("Data:        %s", data_path)
     show_token_on_terminal(auth_token)
     if not is_loopback(bind) and not auth_token:  # only with --insecure-no-auth
@@ -1600,6 +1606,11 @@ if __name__ == "__main__":
         parser.error(f"--bind {args.bind} reaches beyond this machine, and the API commands the nodes on the bus: "
                      "set CYNITOR_AUTH_TOKEN (auth-token in cynitor.toml) to require a token, or pass "
                      "--insecure-no-auth (insecure-no-auth) on a network you trust")
+    auth_token, monitor_token = (os.environ.get(name, "").strip()
+                                 for name in ("CYNITOR_AUTH_TOKEN", "CYNITOR_MONITOR_TOKEN"))
+    if monitor_token and auth_token in ("", monitor_token):
+        parser.error("CYNITOR_MONITOR_TOKEN (monitor-token in cynitor.toml) limits nothing by itself: set "
+                     "CYNITOR_AUTH_TOKEN (auth-token) as well, to another value")
     if args.can:
         # Refuse up front rather than start and fall back to selection mode:
         # the fix is on the command line, not in the dashboard.

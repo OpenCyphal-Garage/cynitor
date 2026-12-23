@@ -361,6 +361,14 @@ class TestFailedStart:
             cwd=Path(main.__file__).parent, capture_output=True, text=True, timeout=60, env=env)
         assert result.returncode == 2 and "--insecure-no-auth" in result.stderr
 
+    @pytest.mark.parametrize("auth_token", ["", "the-same-value-for-both"])
+    def test_a_monitor_token_that_would_limit_nothing_is_refused(self, tmp_path, auth_token):
+        # Without the other token every request may do everything; as the same value it would be the other token.
+        env = {**os.environ, "CYNITOR_AUTH_TOKEN": auth_token, "CYNITOR_MONITOR_TOKEN": "the-same-value-for-both"}
+        result = subprocess.run([sys.executable, "main.py", "--port", "0", "--data-dir", str(tmp_path)],
+                                cwd=Path(main.__file__).parent, capture_output=True, text=True, timeout=30, env=env)
+        assert result.returncode == 2 and "CYNITOR_MONITOR_TOKEN" in result.stderr
+
 
 class TestIsLoopback:
     @pytest.mark.parametrize("bind, loopback", [

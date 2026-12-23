@@ -54,6 +54,7 @@ class WebSocketServer(CanApi, RawLogsApi, TestNodesApi, FirmwareApi, NodesApi, R
         auth_token: Optional[str] = None,
         website_dir: Optional[Path] = None,
         adapter_catalog: Optional[Any] = None,
+        monitor_token: Optional[str] = None,
     ) -> None:
         self.session = session
         self.host = host
@@ -71,6 +72,9 @@ class WebSocketServer(CanApi, RawLogsApi, TestNodesApi, FirmwareApi, NodesApi, R
         # (WebSocket). When None, the server runs open — same behaviour as
         # before this option was added.
         self.auth_token = auth_token or None
+        # A second token, for whoever may only look, such as an AI agent: it reads,
+        # and gets a 403 for everything else. Of no use without the first.
+        self.monitor_token = monitor_token or None
         # can_discovery.AdapterCatalog: the adapters the dashboard may offer
         # besides SocketCAN. None lists none (and scans nothing), as in tests.
         self.adapter_catalog = adapter_catalog
@@ -139,10 +143,25 @@ class WebSocketServer(CanApi, RawLogsApi, TestNodesApi, FirmwareApi, NodesApi, R
         if not self._is_protected_path(request.path):
             return await handler(request)
         token = self._extract_token(request)
-        if token is None or not hmac.compare_digest(token.encode(), self.auth_token.encode()):
-            await asyncio.sleep(self._AUTH_FAILURE_DELAY_S)  # slows guessing down
-            return web.json_response({"error": "missing or invalid token"}, status=401)
-        return await handler(request)
+        if self._same_token(token, self.auth_token):
+            return await handler(request)
+        if self._same_token(token, self.monitor_token):
+            return await handler(request) if request.method in ("GET", "HEAD") else self._refuse_monitor()
+        await asyncio.sleep(self._AUTH_FAILURE_DELAY_S)  # slows guessing down
+        return web.json_response({"error": "missing or invalid token"}, status=401)
+
+    @staticmethod
+    def _same_token(given: Optional[str], expected: Optional[str]) -> bool:
+        return given is not None and expected is not None and hmac.compare_digest(given.encode(), expected.encode())
+
+    @staticmethod
+    def _refuse_monitor() -> web.Response:
+        """The 403 for a monitor token where something would change: RFC 9457's body, RFC 6750's insufficient_scope."""
+        detail = "This token can only monitor: it reads, and changes nothing"
+        return web.json_response(
+            {"type": "about:blank", "title": "Forbidden", "status": 403, "detail": detail, "error": detail},
+            status=403, content_type="application/problem+json",
+            headers={"WWW-Authenticate": 'Bearer error="insufficient_scope"'})
 
     @staticmethod
     def _extract_token(request: web.Request) -> Optional[str]:
