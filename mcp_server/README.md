@@ -140,10 +140,10 @@ This came from a [forum discussion](https://forum.opencyphal.org/t/proposal-a-fo
 | 1. Tools that only read | An agent answers questions about a bus, and has no tool to change it | Done |
 | 2. A token that can only monitor | Cynitor itself refuses it everything else with a 403, so the limit holds whatever the agent runs | Done |
 | 3. Live data | A program can read the stream by what a tool says, and the stream itself stays out of the tools | Done |
-| 4. A formal specification | What that token opens is described in OpenAPI 3.1 and AsyncAPI 3.0, with a version of its own, and the tests hold the running server to it | Next |
+| 4. A formal specification | The 12 requests this server makes and the live stream are described in OpenAPI 3.1 and AsyncAPI 3.0, with a version of their own, and the tests hold the running server to it | Next |
 | 5. A release | A release of Cynitor has all of this, and the discussion a reply that points to it | |
 
-The specification should not take every payload for DSDL, which Cyphal v1.1 is to leave out of its own specification.
+The specification covers what it takes to monitor a bus, so that it stays short and can stay stable: the rest of Cynitor's API serves its dashboard and changes with it. It should not take every payload for DSDL, which Cyphal v1.1 is to leave out of its own specification.
 
 Not part of it, each a feature for later:
 
