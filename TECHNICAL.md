@@ -130,6 +130,7 @@ By default the dashboard is served from the same port as the API, so a deploymen
 - `server/tests/` — backend unit tests (pytest); they mock the Cyphal stack. CI runs them on Linux (Python 3.10–3.12) and on Windows Server 2022 and 2025.
 - `tests/integration/hub_session.py` — a whole CAN session through the CAN hub on a python-can `virtual` bus, with the real Cyphal stack and a simulated device and plug-and-play node; needs compiled DSDL. Then the simulated bus, its demo sensor, and a test node on it, named, decoded and changed as it runs. With `--fd` the device and Cynitor run Cyphal/CAN FD, and Cynitor's own frames on the wire must be CAN FD frames. CI runs both on Linux and both Windows images.
 - `mcp_server/tests/` — the MCP adapter's tools (see [mcp_server/README.md](mcp_server/README.md)), Cynitor's API mocked. `tests/integration/mcp_walk.py` calls each of them on a running server and its simulated bus; CI runs it where it runs `hub_session.py`.
+- `tests/integration/spec_walk.py` — takes a running server from idle to connected, decoding on demand, disconnected and replaying, and compares what it answers and streams with the specification of its protocol in [spec/](spec/README.md); CI runs it there too.
 - `tests/e2e/` — Playwright checks of the static dashboard.
 - `packaging/smoke-test.ps1` — checks the built Windows executable: bundled modules and libusb, a session through the hub, the dashboard and token, and that killing the PyInstaller bootloader stops the server.
 

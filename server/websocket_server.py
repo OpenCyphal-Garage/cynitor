@@ -23,7 +23,7 @@ from api_rawlogs import RawLogsApi
 from api_recordings import RecordingsApi
 from api_testnodes import TestNodesApi
 from cpu_load import ProcessCpu
-from version import __version__
+from version import PROTOCOL_VERSION, __version__
 
 
 class WebSocketServer(CanApi, RawLogsApi, TestNodesApi, FirmwareApi, NodesApi, RecordingsApi, DsdlApi):
@@ -91,11 +91,12 @@ class WebSocketServer(CanApi, RawLogsApi, TestNodesApi, FirmwareApi, NodesApi, R
         # view explicitly started capture.
         self.capture_clients: dict[web.WebSocketResponse, asyncio.Queue] = {}
 
-        # App and runner. The origin check comes first, so that a page which may
-        # use the API can also read why its token is refused; auth comes next, so
-        # that no unauthorized request reaches a handler.
+        # App and runner. The outermost gives every error its form, whoever answers
+        # it. The origin check comes next, so that a page which may use the API can
+        # also read why its token is refused; then auth, so that no unauthorized
+        # request reaches a handler.
         self.app = web.Application(middlewares=[
-            self._cors_middleware, self._auth_middleware, self._dashboard_cache_middleware,
+            self._problem_middleware, self._cors_middleware, self._auth_middleware, self._dashboard_cache_middleware,
         ])
         self.app.on_response_prepare.append(self._add_security_headers)
         self.runner: Optional[web.AppRunner] = None
@@ -133,6 +134,25 @@ class WebSocketServer(CanApi, RawLogsApi, TestNodesApi, FirmwareApi, NodesApi, R
         """
         return path == "/ws" or path == "/api" or path.startswith("/api/")
 
+    @web.middleware
+    async def _problem_middleware(self, request: web.Request, handler: Any) -> web.StreamResponse:
+        """Make a problem as RFC 9457 has it of every error of the API: type, title, status and detail.
+
+        The handlers answer {"error": text}, some with more, and aiohttp plain
+        text for an address it does not know. All they say stays: `error`,
+        and a service call's own `status` ("timeout"), which the dashboard reads.
+        """
+        response = await handler(request)
+        if response.status < 400 or not isinstance(response, web.Response) or not self._is_protected_path(request.path):
+            return response
+        text = response.text or ""
+        body = json.loads(text) if response.content_type == "application/json" else {"error": text}
+        if "error" in body:  # /api/health's 503 has none: it is an answer, and no refusal
+            response.text = json.dumps({"type": "about:blank", "title": response.reason, "status": response.status,
+                                        "detail": body["error"], **body})
+            response.content_type = "application/problem+json"
+        return response
+
     _AUTH_FAILURE_DELAY_S = 0.25  # how long a request with a wrong token waits for its 401
 
     @web.middleware
@@ -149,7 +169,8 @@ class WebSocketServer(CanApi, RawLogsApi, TestNodesApi, FirmwareApi, NodesApi, R
         if self._same_token(token, self.monitor_token):
             return await handler(request) if request.method in ("GET", "HEAD") else self._refuse_monitor()
         await asyncio.sleep(self._AUTH_FAILURE_DELAY_S)  # slows guessing down
-        return web.json_response({"error": "missing or invalid token"}, status=401)
+        return web.json_response({"error": "missing or invalid token"}, status=401,
+                                 headers={"WWW-Authenticate": "Bearer"})
 
     @staticmethod
     def _same_token(given: Optional[str], expected: Optional[str]) -> bool:
@@ -157,12 +178,9 @@ class WebSocketServer(CanApi, RawLogsApi, TestNodesApi, FirmwareApi, NodesApi, R
 
     @staticmethod
     def _refuse_monitor() -> web.Response:
-        """The 403 for a monitor token where something would change: RFC 9457's body, RFC 6750's insufficient_scope."""
-        detail = "This token can only monitor: it reads, and changes nothing"
-        return web.json_response(
-            {"type": "about:blank", "title": "Forbidden", "status": 403, "detail": detail, "error": detail},
-            status=403, content_type="application/problem+json",
-            headers={"WWW-Authenticate": 'Bearer error="insufficient_scope"'})
+        """The 403 for a monitor token where something would change, with RFC 6750's word for it."""
+        return web.json_response({"error": "This token can only monitor: it reads, and changes nothing"}, status=403,
+                                 headers={"WWW-Authenticate": 'Bearer error="insufficient_scope"'})
 
     @staticmethod
     def _extract_token(request: web.Request) -> Optional[str]:
@@ -711,7 +729,7 @@ class WebSocketServer(CanApi, RawLogsApi, TestNodesApi, FirmwareApi, NodesApi, R
     async def _api_info(self, request: web.Request) -> web.Response:
         return web.json_response({
             "name": "UAVCAN Telemetry API",
-            "version": "2.0",
+            "protocol_version": PROTOCOL_VERSION,
             "endpoints": {
                 "WebSocket": {
                     # Derived from the request so it stays correct behind a

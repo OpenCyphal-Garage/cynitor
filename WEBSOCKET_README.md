@@ -2,6 +2,8 @@
 
 The API reference of Cynitor's server: the REST endpoints and the WebSocket stream the dashboard uses, for scripts and other clients.
 
+A part of it is a promise to other programs: what it takes to monitor a bus is specified in [spec/](spec/README.md), in OpenAPI and AsyncAPI, with a version of its own. The rest serves the dashboard and may change with any release.
+
 ## Architecture
 
 ```
@@ -100,7 +102,7 @@ Protected requests must present the token as:
 
 A wrong token waits a quarter of a second for its `401`. The server warns at start if the token is shorter than 16 characters.
 
-Unauthenticated requests get `HTTP 401 {"error": "missing or invalid token"}`. With the variable unset the server runs open — same behaviour as before this option existed. The frontend prompts the user to paste the token on the first 401 and stores it in `localStorage` under `cynitor.auth.token`.
+Unauthenticated requests get `HTTP 401 {"error": "missing or invalid token"}` with `WWW-Authenticate: Bearer`. With the variable unset the server runs open — same behaviour as before this option existed. The frontend prompts the user to paste the token on the first 401 and stores it in `localStorage` under `cynitor.auth.token`.
 
 When a terminal is attached, the server prints the token once at startup so it can be copied into the dashboard. It is written straight to stderr rather than logged: the log buffer is served through `/api/logs` and rendered in the dashboard's log panel, and a service manager captures stdout into the system journal, so logging it would scatter copies. Runs without a terminal, which is every supervised run, print nothing.
 
@@ -118,7 +120,7 @@ WWW-Authenticate: Bearer error="insufficient_scope"
  "error": "This token can only monitor: it reads, and changes nothing"}
 ```
 
-The body is a problem as RFC 9457 defines it, with the same text once more in `error`, where every other error of this API has it. The token limits nothing by itself, as a server without `CYNITOR_AUTH_TOKEN` lets everyone do everything: set alone, or to the same value, it is refused at start (exit 2).
+The token limits nothing by itself, as a server without `CYNITOR_AUTH_TOKEN` lets everyone do everything: set alone, or to the same value, it is refused at start (exit 2).
 
 Reading may still send on the bus: `GET /api/registers/{node_id}` asks the node for its registers. Only `--listen-only` keeps Cynitor silent.
 
@@ -375,7 +377,14 @@ These do not include a `type` field; the bare `error` key signals a protocol-lev
 
 ### REST API
 
-Every endpoint answers an error with a `4xx` or `5xx` status and `{"error": "<message>"}`, sometimes with more fields that say more (such as `available_interfaces`).
+Every endpoint answers an error with a `4xx` or `5xx` status and a problem as RFC 9457 defines it, of the type `application/problem+json`:
+
+```json
+{"type": "about:blank", "title": "Not Found", "status": 404,
+ "detail": "No data for subject 1620", "error": "No data for subject 1620"}
+```
+
+`title` is what the status means, `detail` what went wrong. `error` has the same text as `detail`; the errors shown below leave out the rest. Some have more fields that say more (such as `available_interfaces`), and a service call that fails has its own `status` (`"timeout"` or `"error"`) in place of the number. `GET /api/health` answers what it always does, also with a `503`.
 
 **Get server status (connection state, available interfaces, bus load):**
 ```bash
@@ -385,6 +394,7 @@ curl http://localhost:8080/api/status
 Response:
 ```json
 {
+    "protocol_version": "1.0.0",
     "status": "running",
     "can_interface": "vcan0",
     "can_bitrate": null,
@@ -409,6 +419,8 @@ Response:
     "decode_on_demand": false
 }
 ```
+
+`protocol_version` is the version of the protocol specified in [spec/](spec/README.md) that this server speaks.
 
 `decode_on_demand` is whether the server decodes only the subjects watched or recorded (see [Decode on Demand](#5-decode-on-demand)); `POST /api/decoding` switches it.
 

@@ -38,7 +38,7 @@ EventTypes = Annotated[Optional[list[Literal[
 EventLimit = Annotated[int, Field(ge=1, le=500, description="The most events to list, newest first")]
 
 
-# A message from the bus as the live stream has it, field by field. WEBSOCKET_README.md describes the whole stream.
+# A message from the bus as the live stream has it, field by field. spec/ describes the whole stream.
 LIVE_MESSAGE = {
     "subject_id": "the subject it was sent on",
     "publisher_node_id": "the node that sent it, null if it sent it anonymously",
@@ -146,6 +146,10 @@ async def get_status() -> str:
     has errors, cyphal_v11 once traffic of Cyphal v1.1 was seen, which Cynitor does not decode.
     """
     status = await cynitor.get("/api/status")
+    protocol = status.get("protocol_version", "1")  # a Cynitor from before spec/ names none
+    if protocol.split(".")[0] != "1":
+        raise ToolError(f"Cynitor speaks version {protocol} of its protocol, this MCP server version 1: one has to be "
+                        "updated.")
     lines = [f"{name}: {shown(value, 1000)}" for name, value in status.items() if value is not None]
     if status.get("status") != "running":
         lines.append("Cynitor is not connected to a CAN bus. Someone has to connect it, in its dashboard; "

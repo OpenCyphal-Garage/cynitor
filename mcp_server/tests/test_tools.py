@@ -2,12 +2,14 @@
 
 import asyncio
 import json
+import re
 import sys
 from email.utils import formatdate
 from pathlib import Path
 
 import httpx2
 import pytest
+import yaml
 from mcp import Client
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
@@ -134,6 +136,20 @@ class TestReadOnly:
     def test_wrong_arguments_do_not_reach_cynitor(self, cynitor, tool, arguments):
         assert cynitor.call(tool, **arguments).startswith("Error")
         assert not cynitor.requests
+
+
+def test_they_ask_only_for_what_the_specification_has(cynitor):
+    """A server that keeps to spec/ is all they need; and an agent's program is told of every field as it is there."""
+    specification = yaml.safe_load((ADAPTER.parent / "spec" / "openapi.yaml").read_text(encoding="utf-8"))
+    shared = specification["components"]["parameters"]
+    for tool, arguments in CALLS.items():
+        cynitor.call(tool, **arguments)
+    for request in cynitor.requests:
+        [path] = [p for p in specification["paths"] if re.fullmatch(re.sub(r"\{\w+}", "[^/]+", p), request.url.path)]
+        parameters = [shared[p["$ref"].rpartition("/")[2]] if "$ref" in p else p
+                      for p in specification["paths"][path]["get"].get("parameters", [])]
+        assert set(request.url.params) <= {p["name"] for p in parameters if p["in"] == "query"}, request.url
+    assert set(server.LIVE_MESSAGE) == set(specification["components"]["schemas"]["Message"]["properties"])
 
 
 class TestAnswers:
@@ -286,6 +302,12 @@ class TestErrors:
     def test_the_agent_is_told_why(self, cynitor, answer, told):
         cynitor.answers["/api/registers/50"] = answer
         assert told in cynitor.call("get_node_registers", node_id=50)
+
+    def test_a_cynitor_with_another_protocol_is_refused(self, cynitor):
+        cynitor.answers["/api/status"] = {**ANSWERS["/api/status"], "protocol_version": "1.7.0"}
+        assert '"1.7.0"' in cynitor.call("get_status")
+        cynitor.answers["/api/status"] = {**ANSWERS["/api/status"], "protocol_version": "2.0.0"}
+        assert "version 2.0.0 of its protocol" in cynitor.call("get_status")
 
     def test_the_token_stays_out_of_errors(self, cynitor):
         cynitor.answers["/api/status"] = httpx2.LocalProtocolError(f"Illegal header value b'Bearer {TOKEN}'")

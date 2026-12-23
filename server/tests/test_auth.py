@@ -78,6 +78,7 @@ class TestAuthEnforced:
     async def test_status_rejects_missing_token(self, secured_client):
         resp = await secured_client.get("/api/status")
         assert resp.status == 401
+        assert resp.headers["WWW-Authenticate"] == "Bearer"
         body = await resp.json()
         assert "error" in body
 

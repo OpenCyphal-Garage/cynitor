@@ -6,3 +6,7 @@ release workflow greps this file and refuses to build a tag that disagrees.
 """
 
 __version__ = "1.6.0"
+
+# The version of the protocol that spec/ describes, which GET /api/status answers;
+# spec/README.md says what raises it. tests/integration/spec_walk.py holds the two equal.
+PROTOCOL_VERSION = "1.0.0"

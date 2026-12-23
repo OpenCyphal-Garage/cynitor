@@ -1,0 +1,606 @@
+# The requests of the Cynitor protocol. README.md has the rules for all of it, asyncapi.yaml the live stream.
+# tests/integration/spec_walk.py checks a running server against both files.
+openapi: 3.1.0
+info:
+  title: "Cynitor protocol: requests"
+  version: 1.0.0
+  description: >-
+    What a program may ask a Cynitor server about a Cyphal bus. A member described here is always there, unless its
+    description says when it is left out. There may be others, which a client ignores. README.md, beside this file, has
+    the rules that hold for every request.
+  license: {name: MIT, identifier: MIT}
+servers:
+  - url: http://localhost:8080
+    description: A server on this machine with its default settings
+security:
+  - token: []
+  - {}  # a server that was given no token asks for none
+
+paths:
+  /api/status:
+    get:
+      operationId: getStatus
+      summary: What the server is connected to, and how that goes
+      responses:
+        '200':
+          description: The state of the server
+          content: {application/json: {schema: {$ref: '#/components/schemas/Status'}}}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /api/nodes:
+    get:
+      operationId: listNodes
+      summary: The nodes that were seen on the bus, online or not
+      responses:
+        '200':
+          description: The nodes; none while the server is idle, and those of the recording while it replays one
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [nodes]
+                properties:
+                  nodes:
+                    description: >-
+                      Each node under its node-ID. A device whose node-ID another one has taken since is under `uid:`
+                      and its unique-ID.
+                    type: object
+                    propertyNames: {pattern: '^([0-9]+|uid:[0-9a-f]+)$'}
+                    additionalProperties: {$ref: '#/components/schemas/Node'}
+                  subject_types:
+                    description: >-
+                      The type of each subject that the server found one for, under its subject-ID. A subject whose
+                      type Cyphal itself fixes may be missing, such as 7509, the heartbeats. Left out unless the server
+                      is connected.
+                    type: object
+                    propertyNames: {pattern: '^[0-9]+$'}
+                    additionalProperties:
+                      type: object
+                      required: [type, set_by]
+                      properties:
+                        type: {type: string, examples: [uavcan.si.sample.temperature.Scalar_1_0]}
+                        set_by:
+                          description: "`registers` if a node's registers name the type, `user` if a person chose it"
+                          type: string
+        default: {$ref: '#/components/responses/Problem'}
+
+  /api/services/{node_id}:
+    get:
+      operationId: listServices
+      summary: The services that a node serves
+      parameters: [{$ref: '#/components/parameters/NodeId'}]
+      responses:
+        '200':
+          description: The services
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [node_id, services]
+                properties:
+                  node_id: {type: integer}
+                  services:
+                    type: array
+                    items:
+                      type: object
+                      required: [service_id, full_type, request_fields]
+                      properties:
+                        service_id: {type: integer}
+                        full_type:
+                          description: The service's type; null if it is not known
+                          type: [string, 'null']
+                          examples: [uavcan.node.ExecuteCommand_1_3]
+                        request_fields:
+                          description: What a request of this type holds; null if the server cannot tell
+                          type: [array, 'null']
+                          items: {$ref: '#/components/schemas/Field'}
+        '404': {$ref: '#/components/responses/Problem', description: No such node was seen}
+        '503': {$ref: '#/components/responses/Problem', description: The server is not connected to a bus}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /api/clients/{node_id}:
+    get:
+      operationId: listClients
+      summary: The services that a node calls
+      parameters: [{$ref: '#/components/parameters/NodeId'}]
+      responses:
+        '200':
+          description: The services
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [node_id, clients]
+                properties:
+                  node_id: {type: integer}
+                  clients:
+                    type: array
+                    items:
+                      type: object
+                      required: [service_id, full_type, server_nodes]
+                      properties:
+                        service_id: {type: integer}
+                        full_type:
+                          description: The service's type; null if it is not known
+                          type: [string, 'null']
+                        server_nodes:
+                          description: The other nodes online that serve it
+                          type: array
+                          items: {type: integer}
+        '404': {$ref: '#/components/responses/Problem', description: No such node was seen}
+        '503': {$ref: '#/components/responses/Problem', description: The server is not connected to a bus}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /api/latest/node/{node_id}:
+    get:
+      operationId: getLatestOfNode
+      summary: The latest message from a node on each subject
+      parameters: [{$ref: '#/components/parameters/NodeId'}]
+      responses:
+        '200':
+          description: The messages
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [node_id, events]
+                properties:
+                  node_id: {type: integer}
+                  events:
+                    description: Each message under its subject-ID
+                    type: object
+                    propertyNames: {pattern: '^[0-9]+$'}
+                    additionalProperties: {$ref: '#/components/schemas/Message'}
+        '404': {$ref: '#/components/responses/Problem', description: The server has no message from such a node}
+        '503': {$ref: '#/components/responses/Problem', description: The server is not connected to a bus}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /api/latest/subject/{subject_id}:
+    get:
+      operationId: getLatestOfSubject
+      summary: The latest message on a subject, whichever node sent it
+      parameters: [{$ref: '#/components/parameters/SubjectId'}]
+      responses:
+        '200':
+          description: The message
+          content: {application/json: {schema: {$ref: '#/components/schemas/Message'}}}
+        '404': {$ref: '#/components/responses/Problem', description: The server has no message on this subject}
+        '503': {$ref: '#/components/responses/Problem', description: The server is not connected to a bus}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /api/registers/{node_id}:
+    get:
+      operationId: readRegisters
+      summary: The registers of a node, read from it there and then
+      description: >-
+        Sends requests on the bus, one after another, and takes as long as the node does to answer them all. A register
+        that it does not answer for is left out.
+      parameters: [{$ref: '#/components/parameters/NodeId'}]
+      responses:
+        '200':
+          description: The registers
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [node_id, registers]
+                properties:
+                  node_id: {type: integer}
+                  registers:
+                    type: array
+                    items:
+                      type: object
+                      required: [register_name, value, type, access]
+                      properties:
+                        register_name: {type: string, examples: [uavcan.node.description]}
+                        value:
+                          description: >-
+                            The value as text, the elements of an array separated by a comma and a space; `N/A` if the
+                            type is `empty`
+                          type: string
+                        type:
+                          description: The name of the value's type in `uavcan.register.Value`
+                          type: string
+                          examples: [string, natural16, real32]
+                        access: {type: string, enum: [read-write, read-only]}
+        '409': {$ref: '#/components/responses/Problem', description: 'The server only listens, so it cannot ask'}
+        '503': {$ref: '#/components/responses/Problem', description: The server is not connected to a bus}
+        '504': {$ref: '#/components/responses/Problem', description: The node did not answer}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /api/subjects/{subject_id}/type-guesses:
+    get:
+      operationId: guessType
+      summary: The types that fit the messages on a subject whose type is not known
+      description: The server listens to the subject for 3 seconds before it answers.
+      parameters: [{$ref: '#/components/parameters/SubjectId'}]
+      responses:
+        '200':
+          description: The types that every message it heard fits
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [samples, matches, candidates]
+                properties:
+                  samples: {type: integer, description: 'How many messages it heard, 20 at most'}
+                  matches: {type: integer, description: How many types fit}
+                  candidates:
+                    description: The likeliest of them, 100 at most, the best first
+                    type: array
+                    items:
+                      type: object
+                      required: [type, custom, preview]
+                      properties:
+                        type: {type: string, examples: [uavcan.primitive.scalar.Real32.1.0]}
+                        custom: {type: boolean, description: 'Whether the type is a user''s own, not a public one'}
+                        preview: {type: object, description: The last message it heard as one of this type}
+        '409':
+          $ref: '#/components/responses/Problem'
+          description: The subject's type is known, or another request listens to it, or there is no bus to listen to
+        '503': {$ref: '#/components/responses/Problem', description: The server has no types to compare with}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /api/nodes/events:
+    get:
+      operationId: listEvents
+      summary: What happened to the nodes on the bus lately
+      parameters:
+        - $ref: '#/components/parameters/Types'
+        - $ref: '#/components/parameters/Limit'
+        - name: range
+          in: query
+          description: How far back to look
+          schema: {type: string, enum: [5m, 15m, 1h, 6h, 24h, 7d], default: 15m}
+      responses:
+        '200':
+          description: The events
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [now_unix, events]
+                properties:
+                  now_unix: {type: number, description: 'When the server answered, by its clock'}
+                  events: {$ref: '#/components/schemas/Events'}
+        '503': {$ref: '#/components/responses/Problem', description: The server is not connected to a bus}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /api/nodes/{node_id}/history:
+    get:
+      operationId: listEventsOfNode
+      summary: What happened to one node lately
+      parameters:
+        - $ref: '#/components/parameters/NodeId'
+        - $ref: '#/components/parameters/Types'
+        - $ref: '#/components/parameters/Limit'
+        - name: range
+          in: query
+          description: How far back to look
+          schema: {type: string, enum: [5m, 15m, 1h, 6h, 24h, 7d], default: 1h}
+      responses:
+        '200':
+          description: The events
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [node_id, events]
+                properties:
+                  node_id: {type: integer}
+                  events: {$ref: '#/components/schemas/Events'}
+        '503': {$ref: '#/components/responses/Problem', description: The server is not connected to a bus}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /api/recordings:
+    get:
+      operationId: listRecordings
+      summary: The recordings of bus traffic that the server keeps
+      responses:
+        '200':
+          description: The recordings, the latest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [recordings]
+                properties:
+                  recordings:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, start_unix, end_unix, event_count, filter, notes]
+                      properties:
+                        id: {type: integer}
+                        name: {type: string}
+                        start_unix: {type: number}
+                        end_unix: {type: [number, 'null'], description: null while it is still recording}
+                        event_count: {type: integer, description: How much it holds so far}
+                        filter:
+                          description: >-
+                            What it records: all that any of these lists names, or everything if there is none
+                          type: object
+                          properties:
+                            subject_ids: {type: array, items: {type: integer}}
+                            service_ids: {type: array, items: {type: integer}}
+                            node_ids: {type: array, items: {type: integer}}
+                            message_types: {type: array, items: {type: string}}
+                        notes: {type: [string, 'null'], description: What its user wrote about it}
+        default: {$ref: '#/components/responses/Problem'}
+
+  /api/dsdl/type/{full_name}:
+    get:
+      operationId: getDsdlType
+      summary: The definition of a type in DSDL
+      description: The only request that is about DSDL. Everywhere else a type is just a name.
+      parameters:
+        - name: full_name
+          in: path
+          required: true
+          description: The type's full name, with dots in its version
+          schema: {type: string}
+          example: uavcan.node.Heartbeat.1.0
+      responses:
+        '200':
+          description: The definition
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [full_name, kind, fixed_port_id, deprecated, source_text]
+                properties:
+                  full_name: {type: string}
+                  kind: {type: string, enum: [message, service]}
+                  fixed_port_id:
+                    description: The subject-ID or service-ID that the type itself fixes; null if it fixes none
+                    type: [integer, 'null']
+                  deprecated: {type: boolean}
+                  source_text: {type: string, description: 'The definition as its author wrote it, comments included'}
+        '404': {$ref: '#/components/responses/Problem', description: The server has no such type}
+        '503': {$ref: '#/components/responses/Problem', description: The server has no types}
+        default: {$ref: '#/components/responses/Problem'}
+
+components:
+  securitySchemes:
+    token: {type: http, scheme: bearer}
+
+  parameters:
+    NodeId:
+      name: node_id
+      in: path
+      required: true
+      schema: {type: integer, minimum: 0}
+    SubjectId:
+      name: subject_id
+      in: path
+      required: true
+      schema: {type: integer, minimum: 0}
+    Types:
+      name: types
+      in: query
+      description: Only events of these types, separated by commas
+      schema: {type: array, items: {type: string}}
+      explode: false
+      example: [disappeared, restart_suspected]
+    Limit:
+      name: limit
+      in: query
+      description: The most events to answer, the latest ones
+      schema: {type: integer, minimum: 1, maximum: 2000, default: 500}
+
+  responses:
+    Problem:
+      description: The server did not do it, and says why
+      content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+
+  # asyncapi.yaml uses some of these too, so they keep to what JSON Schema draft-07 and 2020-12 have in common.
+  schemas:
+    Problem:
+      description: An error as RFC 9457 defines it
+      type: object
+      required: [type, title, status, detail, error]
+      properties:
+        type: {type: string, examples: ['about:blank']}
+        title: {type: string, description: What the HTTP status means, examples: [Not Found]}
+        status: {type: integer, description: The HTTP status}
+        detail: {type: string, description: 'What went wrong, for people to read'}
+        error: {type: string, description: The same text as `detail`}
+
+    Status:
+      type: object
+      required: [protocol_version, status, can_interface, can_bitrate, can_data_bitrate, can_fd, listen_only,
+                 no_commands, own_node_id, decode_on_demand, bus_utilization, server_cpu, dropped, last_error,
+                 bus_errors, cyphal_v11]
+      properties:
+        protocol_version:
+          description: The version of this protocol that the server speaks
+          type: string
+          pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+        status:
+          description: "`running` while the server is connected to a CAN bus, otherwise `idle`"
+          type: string
+          enum: [running, idle]
+        can_interface:
+          description: What it is connected to; null while idle
+          type: [string, 'null']
+          examples: [can0, 'pcan:PCAN_USBBUS1']
+        can_bitrate:
+          description: >-
+            The bitrate it opened the CAN adapter with; null while idle, and on SocketCAN, where the operating system
+            sets it
+          type: [integer, 'null']
+        can_data_bitrate:
+          description: The same for the data phase of CAN FD; null on a Classic CAN bus too
+          type: [integer, 'null']
+        can_fd: {type: boolean, description: Whether the bus runs CAN FD}
+        listen_only: {type: boolean, description: Whether the server sends nothing on the bus}
+        no_commands: {type: boolean, description: 'Whether the server refuses, for everybody, to change a node'}
+        own_node_id:
+          description: The server's own node-ID on the bus; null while it has none
+          type: [integer, 'null']
+        decode_on_demand:
+          description: Whether the server decodes only the subjects that a stream watches or a recording takes
+          type: boolean
+        bus_utilization: {$ref: '#/components/schemas/BusUtilization'}
+        server_cpu: {$ref: '#/components/schemas/ServerCpu'}
+        dropped:
+          description: >-
+            How many messages were lost since the server connected, as it or a client was too slow; null while idle
+          type: [object, 'null']
+          required: [scanner, logger, clients]
+          properties:
+            scanner: {type: integer, description: Lost to everybody}
+            logger: {type: integer, description: Missing from the history and the recordings}
+            clients: {type: integer, description: Missing from the stream of some client}
+        last_error:
+          description: What went wrong with the bus or the connection to it; null if nothing did
+          type: [string, 'null']
+        bus_errors:
+          description: The errors on the bus since they began; null while there are none
+          type: [object, 'null']
+          required: [state, tx_errors, rx_errors, since_unix]
+          properties:
+            state:
+              description: The state of the CAN controller; null, as the counters are, if the adapter does not tell
+              type: [string, 'null']
+              examples: [ERROR-WARNING, ERROR-PASSIVE]
+            tx_errors: {type: [integer, 'null'], description: The controller's transmit error counter}
+            rx_errors: {type: [integer, 'null'], description: The controller's receive error counter}
+            since_unix: {type: number}
+        cyphal_v11:
+          description: The traffic of Cyphal v1.1 on the bus, which the server only counts; null if there was none
+          type: [object, 'null']
+          required: [transfers, nodes, subject_count, subject_ids, last_seen_unix]
+          properties:
+            transfers: {type: integer}
+            nodes: {type: array, items: {type: integer}, description: The nodes that sent it}
+            subject_count: {type: integer}
+            subject_ids: {type: array, items: {type: integer}, description: The first 16 of its subjects}
+            last_seen_unix: {type: number}
+
+    BusUtilization:
+      description: The load of the bus in percent; null while idle, and if the server cannot measure it
+      type: [number, 'null']
+
+    ServerCpu:
+      description: The server's CPU use in percent of one core; null while it is not known yet
+      type: [number, 'null']
+
+    Node:
+      type: object
+      required: [node_id, unique_id_hex, name, health, mode, uptime, has_disappeared, software_version, publishers,
+                 subscribers, servers, clients, last_seen]
+      properties:
+        node_id: {type: [integer, 'null'], description: null if another device has taken its node-ID since}
+        last_node_id: {type: [integer, 'null'], description: The node-ID it had; left out unless `node_id` is null}
+        unique_id_hex:
+          description: Its unique-ID in hex, which stays the same whatever its node-ID is; null if it is not known
+          type: [string, 'null']
+        name: {type: [string, 'null'], description: What it calls itself; null if it is not known}
+        health:
+          description: What its latest heartbeat says; null while it is offline, and in a replay
+          type: [string, 'null']
+          examples: [NOMINAL, ADVISORY, CAUTION, WARNING]
+        mode:
+          description: What its latest heartbeat says; null while it is offline, and in a replay
+          type: [string, 'null']
+          examples: [OPERATIONAL, INITIALIZATION, MAINTENANCE, SOFTWARE_UPDATE]
+        uptime:
+          description: For how many seconds it had run at its latest heartbeat; null if that is not known
+          type: [integer, 'null']
+        has_disappeared: {type: boolean, description: 'Whether it is offline: it sent no heartbeat for 3 seconds'}
+        software_version:
+          description: null if it is not known
+          type: [object, 'null']
+          required: [major, minor]
+          properties:
+            major: {type: integer}
+            minor: {type: integer}
+        publishers: {type: array, items: {type: integer}, description: The subjects it publishes}
+        subscribers: {type: array, items: {type: integer}, description: The subjects it subscribes to}
+        servers: {type: array, items: {type: integer}, description: The services it serves}
+        clients: {type: array, items: {type: integer}, description: The services it calls}
+        last_seen:
+          description: When its last heartbeats came, the latest one last; null in a replay
+          type: [array, 'null']
+          items: {type: string, format: date-time}
+
+    Field:
+      type: object
+      required: [name, type]
+      properties:
+        name: {type: string}
+        type: {type: string, examples: ['saturated uint8[<=255]', uavcan.register.Name.1.0]}
+        fields:
+          description: >-
+            The fields of a structure; left out if the type is none, and for a structure within a structure
+          type: array
+          items: {$ref: '#/components/schemas/Field'}
+
+    Message:
+      description: A message that a node published
+      type: object
+      required: [subject_id, publisher_node_id, unique_id, message_type, attributes, timestamp_unix, timestamp, rate,
+                 payload_bytes]
+      properties:
+        subject_id: {type: integer}
+        publisher_node_id: {type: [integer, 'null'], description: The node that sent it; null if that is not known}
+        unique_id: {type: [string, 'null'], description: That node's unique-ID in hex; null if it is not known}
+        message_type:
+          description: The short name of its type; null if the type is not known
+          type: [string, 'null']
+          examples: [Heartbeat_1_0]
+        attributes:
+          description: What it says, a value for each of its fields
+          type: array
+          items:
+            type: object
+            required: [attribute, value]
+            properties:
+              attribute:
+                description: The field's name; that of a field within a field has a dot between the two
+                type: string
+                examples: [kelvin, position.latitude]
+              value:
+                description: >-
+                  A number, a text or a boolean, a list of them, or a list of objects for a list of structures. A list
+                  of bytes is a text. null for a number that is infinite or not a number.
+              unit:
+                description: The unit of the value; left out if its type names none
+                type: string
+        undecoded:
+          description: >-
+            true if the server did not decode it, as nobody watches its subject: `attributes` is empty then. Such a
+            message comes once a second, whatever the rate. Left out otherwise.
+          const: true
+        replay: {const: true, description: 'true if it comes from a recording, not from the bus; left out otherwise'}
+        timestamp_unix: {type: number, description: When the server received it}
+        timestamp: {type: string, format: date-time, description: 'The same as text, to the second'}
+        rate: {type: number, description: How many messages a second this node sends on the subject}
+        subject_rate:
+          description: How many a second all nodes together send on it; left out in a replay
+          type: number
+        payload_bytes: {type: [integer, 'null'], description: The size of what it carries; null if it is not known}
+
+    Events:
+      description: The latest event first
+      type: array
+      items:
+        type: object
+        required: [id, node_id, unique_id, timestamp_unix, event_type, detail]
+        properties:
+          id: {type: integer, description: A different one for each event}
+          node_id: {type: integer}
+          unique_id: {type: [string, 'null'], description: The node's unique-ID in hex; null if it was not known}
+          timestamp_unix: {type: number}
+          event_type:
+            description: >-
+              What happened. The node came or went (`first_seen`, `reappeared`, `disappeared`), seems to have started
+              again (`restart_suspected`), or changed (`health_change`, `mode_change`, `port_change`). It got, lost or
+              changed its node-ID (`got_node_id`, `lost_node_id`, `node_id_migration`), or shares it with another node
+              (`node_id_conflict`). It publishes a subject with another type than others do (`type_conflict`). Or
+              somebody used the server to do something with it (`service_call`, `register_write`, `firmware_update`).
+            type: string
+          detail:
+            description: More about it, for people to read; what is in it depends on `event_type`
+            type: [object, 'null']

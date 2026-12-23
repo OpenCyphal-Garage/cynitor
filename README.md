@@ -381,7 +381,9 @@ Linux tools. The rows that name none of them hold on every system.
 
 - [website/README.md](website/README.md): the dashboard, view by view, and
   how to serve it separately while you edit it.
-- [WEBSOCKET_README.md](WEBSOCKET_README.md): the REST and WebSocket API.
+- [spec/README.md](spec/README.md): the protocol for programs of your own that
+  monitor a bus through Cynitor, specified in OpenAPI and AsyncAPI.
+- [WEBSOCKET_README.md](WEBSOCKET_README.md): the whole REST and WebSocket API.
 - [mcp_server/README.md](mcp_server/README.md): the MCP server for AI agents.
 - [TECHNICAL.md](TECHNICAL.md): architecture, tests, building the binaries
   yourself, and how releases are made.
