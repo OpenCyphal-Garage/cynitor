@@ -5,6 +5,11 @@ on:
     branches: [main, dev]
   pull_request:
     branches: [main, dev]
+  # Every Monday as well: a run installs the newest versions the requirements
+  # allow, so a release of theirs that breaks something shows within a week,
+  # and not at the next push. GitHub runs it on main, the default branch.
+  schedule:
+    - cron: '30 6 * * 1'
   # The release build runs these first: a tag publishes nothing they fail.
   workflow_call:
 
