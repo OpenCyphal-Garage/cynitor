@@ -735,6 +735,8 @@ Response:
             "unique_id": [215, 79, 139, 105, 174, 196, 24, 37, 77, 69, 95, 193, 150, 10, 89, 50],
             "unique_id_hex": "d74f8b69aec418254d455fc1960a5932",
             "uptime": 8285,
+            "health": "NOMINAL",
+            "mode": "OPERATIONAL",
             "has_disappeared": false,
             "has_responded_to_getinfo": true,
             "name": "org.dontpanic.pycyphal.examples.publisher_si",
@@ -757,6 +759,8 @@ Response:
             "unique_id": [171, 18, 205, 52, 239, 86, 120, 144, 0, 0, 0, 0, 222, 173, 190, 239],
             "unique_id_hex": "ab12cd34ef56789000000000deadbeef",
             "uptime": 1200,
+            "health": null,
+            "mode": null,
             "has_disappeared": true,
             "has_responded_to_getinfo": true,
             "name": "org.example.displaced_node",
@@ -775,6 +779,8 @@ Response:
     }
 }
 ```
+
+`health` (`"NOMINAL"`, `"ADVISORY"`, `"CAUTION"`, `"WARNING"`) and `mode` (`"OPERATIONAL"`, `"INITIALIZATION"`, `"MAINTENANCE"`, `"SOFTWARE_UPDATE"`) are those of the node's latest heartbeat, and `null` while it is offline.
 
 A node that is one of the test nodes Cynitor runs (see "Test nodes" below) carries `"test_node": "<test id>"`: matched by its unique-ID, so one stopped keeps it, or, while one runs, by its node-ID.
 

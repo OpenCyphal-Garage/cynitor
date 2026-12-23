@@ -918,3 +918,12 @@ class TestArrayAttributes:
         node._extract_value("flags", np.array([True, False]), results)  # other bools stay as they are
         assert results == [{"attribute": "publishers.mask", "value": [7509, 7510]},
                            {"attribute": "flags", "value": [True, False]}]
+
+
+class TestNodeHealth:
+    def test_from_the_latest_heartbeat(self):
+        node, _ = make_node({})
+        node._prev_health = {42: 2, 43: 9}
+        assert node.node_health(42) == "CAUTION"
+        assert node.node_health(43) == "9"
+        assert node.node_health(44) is None
