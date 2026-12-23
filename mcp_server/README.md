@@ -63,7 +63,7 @@ Two environment variables, set where the agent's client starts the adapter (`env
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `CYNITOR_URL` | `http://127.0.0.1:8080` | Where Cynitor runs |
-| `CYNITOR_AUTH_TOKEN` | *(empty)* | Cynitor's token, if it was started with one |
+| `CYNITOR_AUTH_TOKEN` | *(empty)* | Cynitor's token, if it was started with one: best the one that [can only monitor](#read-only) |
 
 ## Tools
 
@@ -75,6 +75,7 @@ Two environment variables, set where the agent's client starts the adapter (`env
 | `get_node_registers` | `node_id` | A node's registers: name, value, type, writable or not. Sends read requests on the bus. |
 | `get_latest_subject` | `subject_id` | The latest message on a subject, decoded: values, publisher, type, rate, age. |
 | `guess_subject_type` | `subject_id` | Which DSDL types fit a subject whose type is not known. Listens for 3 seconds. |
+| `describe_live_stream` | `subject_ids?` | How a program reads the bus live: where Cynitor's stream is, what to send it, the fields of its messages, the latest message on each subject. |
 | `get_node_services` | `node_id` | The services a node serves, with the fields of their requests. |
 | `get_bus_events` | `range?`, `types?`, `limit?` | What happened on the bus: nodes that appeared, went offline, restarted, changed health, share a node-ID. |
 | `get_node_history` | `node_id`, `range?`, `types?`, `limit?` | The same for one node. |
@@ -87,7 +88,8 @@ These are **not** a 1:1 mapping of Cynitor's REST endpoints: related calls are g
 
 Each tool is marked read-only for the agent's client (`readOnlyHint`), and the adapter sends `GET` requests only. What that does and does not give:
 
-- **It limits the adapter, not the agent.** An agent that may also run commands on the computer can call Cynitor's API without it. For a bus that must not be changed, start Cynitor with `--no-commands`: the server then refuses register writes, service calls and firmware updates, whoever asks for them.
+- **It limits the adapter, not the agent.** An agent that may also run commands on the computer can call Cynitor's API without it. So give it a token that can only monitor: start Cynitor with two, `CYNITOR_AUTH_TOKEN` for yourself and `CYNITOR_MONITOR_TOKEN` for the agent, and set the second one's value as the adapter's `CYNITOR_AUTH_TOKEN`. Cynitor then refuses whatever would change something, however the agent asks for it.
+- **The token holds as long as the agent does not find the other one.** On the computer Cynitor runs on, an agent may be able to read its settings file, as you can. For a bus that nobody is to change, start Cynitor with `--no-commands`: it then refuses register writes, service calls and firmware updates, whoever asks for them.
 - **Reading registers is not silent.** `get_node_registers` has Cynitor send requests to the node. With `--listen-only`, Cynitor sends nothing and refuses them.
 - **What devices send is data.** Names, register values and messages reach the agent quoted and escaped, and it is told not to take them for instructions. That makes it harder for a device to talk an agent into something, not impossible.
 
@@ -123,19 +125,30 @@ mcp_server/
 
 **Formatted text, not raw JSON.** The tools answer in compact, readable lines. Long lists and values are cut, and the text says so, where cut JSON would no longer parse.
 
+**Live data goes past the tools.** A bus has hundreds of messages a second, which would fill the agent's context. `describe_live_stream` says how to subscribe and what the messages look like, and the agent writes a program that reads them and prints only what matters. The tool does not hand out Cynitor's token: if there is one, set `CYNITOR_AUTH_TOKEN` where the agent's programs run too, to the token that can only monitor.
+
 **A separate process.** The server imports pycyphal, python-can and aiohttp, which take seconds to load. With HTTP between them, the adapter can restart without touching the CAN session, and the other way round.
 
 **stdio first.** It needs no network setup and works with Claude Code and Claude Desktop as it is. Streamable HTTP can follow if a remote MCP client needs it.
 
-## What Comes Next
+## Roadmap
 
-Planned in this order, after the discussion in the [forum thread](https://forum.opencyphal.org/t/proposal-a-formal-implementation-independent-specification-for-the-cynitor-server-protocol/2895):
+This came from a [forum discussion](https://forum.opencyphal.org/t/proposal-a-formal-implementation-independent-specification-for-the-cynitor-server-protocol/2895) on a formal specification of Cynitor's protocol. It is answered once all five are done:
 
-1. **A token that can only monitor.** Cynitor itself refuses it everything else, with a 403, so that the limit holds whatever the agent runs.
-2. **Live data.** Cynitor's telemetry is a WebSocket stream of hundreds of messages a second, which must not pass through a tool call: it would fill the agent's context. A tool will say instead how to subscribe and what the messages look like, for a program the agent writes to read and filter. Until then `get_latest_subject` and `get_node_detail` give snapshots, and the dashboard remains the place to watch the bus.
-3. **Tools that change things**: `connect_can`, `disconnect_can`, `set_node_register`, `set_subject_type`, `call_service`, `start_recording`, `stop_recording`, `quick_save`. None is released before Cynitor has OAuth, with roles that the server enforces: `monitor` (read only), `operate` (take part in the system's operation) and `manage` (registers, parameters, firmware).
+| Step | Done when | |
+|------|-----------|-|
+| 1. Tools that only read | An agent answers questions about a bus, and has no tool to change it | Done |
+| 2. A token that can only monitor | Cynitor itself refuses it everything else with a 403, so the limit holds whatever the agent runs | Done |
+| 3. Live data | A program can read the stream by what a tool says, and the stream itself stays out of the tools | Done |
+| 4. A formal specification | What that token opens is described in OpenAPI 3.1 and AsyncAPI 3.0, with a version of its own, and the tests hold the running server to it | Next |
+| 5. A release | A release of Cynitor has all of this, and the discussion a reply that points to it | |
 
-A formal specification of the server's protocol is to grow out of what the adapter turns out to need. It should not take every payload for DSDL, which Cyphal v1.1 is to leave out of its own specification.
+The specification should not take every payload for DSDL, which Cyphal v1.1 is to leave out of its own specification.
+
+Not part of it, each a feature for later:
+
+- **Tools that change things**: `connect_can`, `disconnect_can`, `set_node_register`, `set_subject_type`, `call_service`, `start_recording`, `stop_recording`, `quick_save`. None is released before Cynitor has OAuth, with roles that the server enforces: `monitor` (read only), `operate` (take part in the system's operation) and `manage` (registers, parameters, firmware).
+- **MCP over HTTP**, once a client needs to reach the adapter from another computer.
 
 ## Testing
 

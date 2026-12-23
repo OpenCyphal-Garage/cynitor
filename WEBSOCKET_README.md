@@ -247,6 +247,7 @@ Telemetry events (filtered per client):
     "subject_rate": 5.0,
     "message_type": "Heartbeat_1_0",
     "publisher_node_id": 42,
+    "unique_id": "d74f8b69aec418254d455fc1960a5932",
     "payload_bytes": 7,
     "attributes": [
         {"attribute": "uptime", "value": 12345, "unit": "s"},
@@ -258,6 +259,8 @@ Telemetry events (filtered per client):
 ```
 
 `rate` is this publisher's message rate on the subject, in Hz (one decimal, over the last 10 s). `subject_rate` is the subject's total over its publishers still sending: with five nodes publishing Heartbeat at 1 Hz, each event carries `rate` 1.0 and `subject_rate` 5.0. A publisher whose last message is older than three of its periods (two seconds at least) no longer counts in it, the rule by which the dashboard calls a subject silent. Both are computed when a message arrives, so a subject that stops altogether sends no new value: the dashboard tells that from the time of its last message. Events recorded before `subject_rate` existed lack it, and there `rate` was the subject total.
+
+`unique_id` is the publisher's unique-ID in hex, `null` while it is not known. `publisher_node_id` is `null` for a message sent anonymously.
 
 A service-ID mask, as `uavcan.node.port.List`'s `servers` and `clients` carry (512 bits), is the list of the service-IDs it sets: `{"attribute": "servers", "value": [430, 435]}`; a subject-ID list sent as a mask (8192 bits) likewise, as `publishers.mask`.
 
@@ -292,13 +295,15 @@ Filter acknowledgement (sent in response to a client `filter` message):
 ```json
 {
     "type": "filter_updated",
-    "subject_ids": [7509, 7510],
-    "node_ids": [1, 2],
-    "message_types": ["Heartbeat_1_0"]
+    "filter": {
+        "subject_ids": [7509, 7510],
+        "node_ids": [1, 2],
+        "message_types": ["Heartbeat_1_0"]
+    }
 }
 ```
 
-Each field echoes the active filter for the client. Empty / omitted dimensions mean "match anything in that dimension".
+`filter` echoes the active filter for the client. Empty / omitted dimensions, `null` in the echo, mean "match anything in that dimension".
 
 Pong (sent in response to a client `ping` message):
 ```json

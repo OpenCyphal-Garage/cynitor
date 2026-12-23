@@ -1,6 +1,7 @@
 """The tools as an MCP client calls them, Cynitor's API being mocked: tests/integration/mcp_walk.py has the real one."""
 
 import asyncio
+import json
 import sys
 from email.utils import formatdate
 from pathlib import Path
@@ -68,6 +69,7 @@ ANSWERS = {
 CALLS = {
     "get_status": {}, "list_nodes": {}, "get_node_detail": {"node_id": 50}, "get_node_registers": {"node_id": 50},
     "get_latest_subject": {"subject_id": 1620}, "guess_subject_type": {"subject_id": 1700},
+    "describe_live_stream": {"subject_ids": [1620]},
     "get_node_services": {"node_id": 50}, "get_bus_events": {}, "get_node_history": {"node_id": 50},
     "list_recordings": {}, "lookup_dsdl_type": {"full_name": "uavcan.node.Heartbeat.1.0"},
 }
@@ -126,7 +128,8 @@ class TestReadOnly:
         ("get_node_detail", {"node_id": 128}), ("get_node_registers", {"node_id": -1}), ("get_node_services", {}),
         ("get_latest_subject", {"subject_id": 8192}), ("get_bus_events", {"range": "2h"}),
         ("get_bus_events", {"types": ["exploded"]}), ("get_node_history", {"node_id": 50, "limit": 0}),
-        ("lookup_dsdl_type", {"full_name": "../../status"}),
+        ("lookup_dsdl_type", {"full_name": "../../status"}), ("describe_live_stream", {"subject_ids": [8192]}),
+        ("describe_live_stream", {"subject_ids": list(range(21))}),
     ])
     def test_wrong_arguments_do_not_reach_cynitor(self, cynitor, tool, arguments):
         assert cynitor.call(tool, **arguments).startswith("Error")
@@ -219,6 +222,21 @@ class TestAnswers:
         assert len(lines) == 22 and lines[-1] == "... and 5 more"
         cynitor.answers["/api/subjects/1700/type-guesses"] = {"samples": 0, "matches": 0, "candidates": []}
         assert "Nothing was published" in cynitor.call("guess_subject_type", subject_id=1700)
+
+    def test_live_stream(self, cynitor):
+        lines = cynitor.call("describe_live_stream", subject_ids=[1620, 1621]).splitlines()
+        assert lines[0].endswith(" ws://cynitor.test/ws")
+        assert "CYNITOR_AUTH_TOKEN" in lines[1] and TOKEN not in "".join(lines)
+        assert [json.loads(line) for line in lines if line.startswith('{"type"')] == [
+            {"type": "filter", "subject_ids": [1620, 1621]}, {"type": "watch", "subject_ids": [1620, 1621]}]
+        assert json.loads(lines[-2]) == MESSAGE and lines[-1] == "nothing heard on subject 1621 yet"
+
+    def test_live_stream_of_a_cynitor_without_a_token(self, cynitor, monkeypatch):
+        monkeypatch.setattr(server, "cynitor", CynitorClient(
+            "https://ann:pa55@cynitor.test/", transport=httpx2.MockTransport(cynitor.answer)))
+        text = cynitor.call("describe_live_stream")
+        assert " wss://cynitor.test/ws\n" in text and "CYNITOR_AUTH_TOKEN" not in text and "[7509]" in text
+        assert "pa55" not in text
 
     def test_services(self, cynitor):
         assert cynitor.call("get_node_services", node_id=50).splitlines() == [
