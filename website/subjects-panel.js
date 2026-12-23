@@ -120,7 +120,7 @@ const buildSubjectsRows = () => {
   for (const [nid, events] of state.latestByNode) {
     if (isNodeDisappeared(nid)) continue;
     for (const [sid, event] of events) {
-      if (!isEventFresh(event) || subjectMap.get(sid)?.publishers.includes(nid)) continue;
+      if (!isHeardLately(event) || subjectMap.get(sid)?.publishers.includes(nid)) continue;
       subjectInfo(sid).publishers.push(nid);
     }
   }
@@ -141,8 +141,8 @@ const buildSubjectsRows = () => {
       _userType: subjectTypeSource(sid) === 'user',
       publishers: info.publishers.sort((a, b) => a - b).join(', ') || '-',
       subscribers: info.subscribers.sort((a, b) => a - b).join(', ') || '-',
-      // A row redraws a cell only when its value changes: none, not 0, once silent.
-      rate: fresh ? getSubjectRate(event) : null,
+      // A row redraws a cell only when its value changes: null, not 0, once silent, and undefined if nothing is known.
+      rate: fresh ? getSubjectRate(event) : event ? null : undefined,
       _silent: Boolean(event) && !fresh,  // it published, and has stopped
       bytesPerSec: fresh && event.payload_bytes != null ? event.payload_bytes * getSubjectRate(event) : null,
       _payload: event?.payload_bytes ?? null,

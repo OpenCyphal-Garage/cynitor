@@ -601,13 +601,13 @@ async def _(page):
     await page.wait_for_function(silent, timeout=6000)
 
 
-@test("Tables: Subjects lists what a device sends that names no ports, as a Cyphal v1.1 one, while it is heard")
+@test("Tables: Subjects lists what a device sends that names no ports, as a Cyphal v1.1 one, until it is silent for a minute")
 async def _(page):
     row = "(subjectsTabulator.getRow('sub:1234') || null)"
     TABLES_PAYLOAD["body"] = {**TABLES_NODES, "subject_types": {}}
     await page.locator("#viewTabSubjects").click()
     # Counted at first, as Cynitor does while it decodes on demand, then decoded, as once the user set its type.
-    await page.evaluate("""() => { window.e2ePinned = {decoded: false}; e2ePinned.timer = setInterval(() => cacheEvent({
+    await page.evaluate("""() => { state.decodeOnDemand = true; window.e2ePinned = {}; e2ePinned.timer = setInterval(() => cacheEvent({
         subject_id: 1234, publisher_node_id: 77, rate: 5, subject_rate: 5, timestamp_unix: Date.now() / 1000,
         ...(e2ePinned.decoded ? {message_type: 'Real32_1_0', payload_bytes: 4, attributes: [{attribute: 'value', value: 1}]}
             : {message_type: null, payload_bytes: null, attributes: [], undecoded: true})}), 200); }""")
@@ -622,10 +622,37 @@ async def _(page):
         assert not missed, f"Its row was gone {missed} times of 30, as the node list was asked for"
         points = await page.evaluate("state.subjectHistory.get('1234:value').length")
         assert points > 10, f"Its plot has {points} points after 3 s at 5 Hz"
+        # A pause, as between the messages of a slow topic: the row stays, and so does what was plotted.
+        await page.evaluate("clearInterval(e2ePinned.timer)")
+        await page.wait_for_timeout(4000)
+        kept = await page.evaluate(f"{row} && [{_cell('subjectsTabulator', 'sub:1234', 'rate')}, state.subjectHistory.get('1234:value')?.length]")
+        assert kept and kept[0] == "silent" and kept[1] >= points, f"4 s after its last message, subject 1234 has {kept}"
     finally:
         TABLES_PAYLOAD["body"] = TABLES_NODES
-        await page.evaluate("clearInterval(e2ePinned.timer)")
+        await page.evaluate("() => { clearInterval(e2ePinned.timer); state.decodeOnDemand = false; const e = state.latestByNode.get(77)?.get(1234); if (e) e._rxMs -= 60000; }")
     await page.wait_for_function(f"!{row}", timeout=6000)
+
+
+@test("Tables: with Decode on demand unticked, Subjects calls nothing silent that is only not counted any more")
+async def _(page):
+    rate = _cell("subjectsTabulator", "sub:1235", "rate")
+    untyped = {"50": _graph_node(50, "org.example.untyped", [1235], [], uid_byte=50)}
+    TABLES_PAYLOAD["body"] = {"nodes": {**TABLES_NODES["nodes"], **untyped}, "subject_types": {}}
+    await page.locator("#viewTabSubjects").click()
+    # Counted, not decoded, as their types are not known: 1235 of a node that names it, 1234 of a device that names none.
+    await page.evaluate("""() => { state.decodeOnDemand = true; window.e2eCounted = setInterval(() => {
+        for (const [subject_id, publisher_node_id] of [[1235, 50], [1234, 77]]) cacheEvent({subject_id, publisher_node_id,
+            rate: 5, subject_rate: 5, timestamp_unix: Date.now() / 1000, message_type: null, payload_bytes: null,
+            attributes: [], undecoded: true}); }, 200);
+        window.e2eRefresh = setInterval(refreshSubjectsTable, 100); }""")  # as other subjects' messages do
+    try:
+        await page.wait_for_function(f"{rate} === '5.0 Hz' && {_cell('subjectsTabulator', 'sub:1234', 'rate')} === '5.0 Hz'", timeout=4000)
+        await page.evaluate("() => { clearInterval(e2eCounted); state.decodeOnDemand = false; }")
+        await page.wait_for_function(f"{rate} === '-' && !subjectsTabulator.getRow('sub:1234')", timeout=5000)
+    finally:
+        TABLES_PAYLOAD["body"] = TABLES_NODES
+        await page.evaluate("() => { clearInterval(e2eCounted); clearInterval(e2eRefresh); state.decodeOnDemand = false; }")
+    await page.wait_for_function("!subjectsTabulator.getRow('sub:1235')", timeout=4000)
 
 
 @test("Tables: a table scrolled down is still there after a tab switch")
