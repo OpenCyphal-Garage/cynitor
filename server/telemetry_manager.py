@@ -204,10 +204,10 @@ class TelemetryManager:
 
     def get_service_schema(self, node_id: int) -> Optional[dict[str, Any]]:
         """Return service metadata and request field schema for a node."""
-        services = self.scanner.get_service_schema(node_id)
-        if not services and not self.scanner.all_nodes.get(node_id, None):
+        node = self.scanner.all_nodes.get(node_id)
+        if not node or not node.has_appeared:
             return None
-        return {"node_id": node_id, "services": services}
+        return {"node_id": node_id, "services": self.scanner.get_service_schema(node_id)}
 
     def get_client_info(self, node_id: int) -> Optional[dict[str, Any]]:
         """Return enriched client port info: type names and possible server nodes."""

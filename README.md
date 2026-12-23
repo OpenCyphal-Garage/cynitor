@@ -154,6 +154,10 @@ allocator only. It has a dark and a light theme, reconnects by itself, keeps
 your layout in the browser, and needs no internet access.
 [website/README.md](website/README.md) describes every view in full.
 
+An AI agent, such as Claude, can look at the bus through Cynitor too, with the
+[MCP server](mcp_server/README.md) in this repository: it reads, and changes
+nothing.
+
 ## CAN adapters
 
 What each system was tested on is in the badges at the top.
@@ -257,6 +261,7 @@ And from the environment:
 | Variable | Effect |
 |---|---|
 | `CYNITOR_AUTH_TOKEN` | The token the API and the event stream then ask for |
+| `CYNITOR_MONITOR_TOKEN` | A second token, for whoever may only look, such as an AI agent: whatever would change something is refused. Needs the first one set too |
 | `CYNITOR_DATA_DIR` | The same as `--data-dir` |
 | `CYNITOR_CONFIG` | The same as `--config` |
 | `UAVCAN__NODE__ID` | Cynitor's own node-ID. Without it, Cynitor listens to heartbeats on each connect and takes 127, else 126 (the two Cyphal leaves to tools, which allocators never give out), else another free one |
@@ -283,9 +288,9 @@ reconnect = true
   restart. `--write-config <path>` writes one anywhere else, next to the
   `.exe` say. Either is readable by its owner only, as it may hold the token.
 - The command line overrides the file, and so does the environment:
-  `auth-token`, `dev-origins`, `node-id` and `data-dir` stand for
-  `CYNITOR_AUTH_TOKEN`, `CYNITOR_DEV_ORIGINS`, `UAVCAN__NODE__ID` and
-  `CYNITOR_DATA_DIR`. A relative `data-dir` is taken from the file's folder.
+  `auth-token`, `monitor-token`, `dev-origins`, `node-id` and `data-dir`
+  stand for `CYNITOR_AUTH_TOKEN`, `CYNITOR_MONITOR_TOKEN`,
+  `CYNITOR_DEV_ORIGINS`, `UAVCAN__NODE__ID` and `CYNITOR_DATA_DIR`. A relative `data-dir` is taken from the file's folder.
   A Windows path goes in single quotes, `'D:\Cynitor data'`, as TOML reads a
   backslash in double quotes as an escape.
 - The startup log names the file it used. A setting it does not know, or a
@@ -327,6 +332,9 @@ its [settings file](#settings-file) instead.
 - **A token is needed to bind beyond loopback.** Without one, anyone who can
   reach the port can command the nodes on the bus, so Cynitor refuses to start
   that way unless `--insecure-no-auth` says the network is trusted.
+- **Whoever may only look gets another token**, the value of
+  `CYNITOR_MONITOR_TOKEN`. The dashboard takes it too, and says so where the
+  server refuses a change.
 - It is plain HTTP: beyond a trusted network, put a TLS reverse proxy in front.
 - Cynitor prints the token on the terminal at startup and keeps it out of its
   log, so it does not end up in the system journal.
@@ -373,7 +381,10 @@ Linux tools. The rows that name none of them hold on every system.
 
 - [website/README.md](website/README.md): the dashboard, view by view, and
   how to serve it separately while you edit it.
-- [WEBSOCKET_README.md](WEBSOCKET_README.md): the REST and WebSocket API.
+- [spec/README.md](spec/README.md): the protocol for programs of your own that
+  monitor a bus through Cynitor, specified in OpenAPI and AsyncAPI.
+- [WEBSOCKET_README.md](WEBSOCKET_README.md): the whole REST and WebSocket API.
+- [mcp_server/README.md](mcp_server/README.md): the MCP server for AI agents.
 - [TECHNICAL.md](TECHNICAL.md): architecture, tests, building the binaries
   yourself, and how releases are made.
 - [Releases](https://github.com/OpenCyphal-Garage/cynitor/releases): downloads

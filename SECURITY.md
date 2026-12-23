@@ -24,5 +24,8 @@ Only the latest release gets security fixes.
   set `CYNITOR_AUTH_TOKEN` (it refuses to bind beyond loopback without one)
   and, beyond a trusted network, put a TLS reverse proxy in front: it serves
   plain HTTP.
+- Whoever only needs to look, such as an AI agent, gets the value of
+  `CYNITOR_MONITOR_TOKEN` instead: the server refuses it whatever would change
+  something.
 - The packaged systemd service runs as an unprivileged user of its own.
 - `--listen-only` watches a bus without sending anything on it.

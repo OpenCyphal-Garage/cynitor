@@ -34,6 +34,7 @@ SETTINGS: dict[str, tuple[type, str]] = {
     "bind": (str, "bind"),
     "port": (int, "port"),
     "auth-token": (str, _ENV + "CYNITOR_AUTH_TOKEN"),
+    "monitor-token": (str, _ENV + "CYNITOR_MONITOR_TOKEN"),
     "insecure-no-auth": (bool, "insecure_no_auth"),
     "dev-origins": (str, _ENV + "CYNITOR_DEV_ORIGINS"),
     "access-log": (bool, "access_log"),
@@ -67,6 +68,8 @@ TEMPLATE = """\
 #port = 8080
 # The token every request then carries (CYNITOR_AUTH_TOKEN): a long random value.
 #auth-token = "change-me"
+# A second token that can only look (CYNITOR_MONITOR_TOKEN), such as for an AI agent.
+#monitor-token = "change-me-too"
 #insecure-no-auth = false
 # Other pages that may use the API, comma-separated (CYNITOR_DEV_ORIGINS).
 #dev-origins = "http://localhost:5500"

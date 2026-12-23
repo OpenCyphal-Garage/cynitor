@@ -62,13 +62,14 @@ def free_port() -> int:
 class Server:
     """main.py in a process of its own, and its API."""
 
-    def __init__(self, data_dir: Path, args: list[str], token: str | None = None) -> None:
+    def __init__(self, data_dir: Path, args: list[str], token: str | None = None,
+                 monitor_token: str | None = None) -> None:
         self.port = free_port()
         self.base = f"http://127.0.0.1:{self.port}"
         self.token = token
-        env = {k: v for k, v in os.environ.items() if k not in ("UAVCAN__NODE__ID", "CYNITOR_AUTH_TOKEN")}
-        if token:
-            env["CYNITOR_AUTH_TOKEN"] = token
+        tokens = {"CYNITOR_AUTH_TOKEN": token, "CYNITOR_MONITOR_TOKEN": monitor_token}
+        env = {k: v for k, v in os.environ.items() if k != "UAVCAN__NODE__ID" and k not in tokens}
+        env.update({k: v for k, v in tokens.items() if v})
         self.log = open(data_dir / "server.log", "w")
         self.proc = subprocess.Popen(
             [sys.executable, "main.py", "--port", str(self.port), "--data-dir", str(data_dir),

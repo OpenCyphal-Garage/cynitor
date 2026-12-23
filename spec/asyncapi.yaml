@@ -1,0 +1,175 @@
+# The live stream of the Cynitor protocol. README.md has the rules for all of it, openapi.yaml the requests.
+# tests/integration/spec_walk.py checks a running server against both files.
+asyncapi: 3.0.0
+info:
+  title: "Cynitor protocol: live stream"
+  version: 1.0.0
+  description: >-
+    What a Cynitor server sends to a program that follows a Cyphal bus live, and what the program may send to it. In the
+    operations, `send` is what the server sends and `receive` what it takes. A member described here is always there,
+    unless its description says when it is left out. There may be others, which a client ignores. README.md, beside this
+    file, has the rules that hold for the stream.
+  license: {name: MIT}
+defaultContentType: application/json
+
+servers:
+  local:
+    host: localhost:8080
+    protocol: ws
+    description: A server on this machine with its default settings; one that was given no token asks for none
+    security:
+      - $ref: '#/components/securitySchemes/token'
+      - $ref: '#/components/securitySchemes/tokenInUrl'
+
+channels:
+  stream:
+    address: /ws
+    messages:
+      busMessage: {$ref: '#/components/messages/busMessage'}
+      metrics: {$ref: '#/components/messages/metrics'}
+      replayEnded: {$ref: '#/components/messages/replayEnded'}
+      error: {$ref: '#/components/messages/error'}
+      filter: {$ref: '#/components/messages/filter'}
+      filterUpdated: {$ref: '#/components/messages/filterUpdated'}
+      watch: {$ref: '#/components/messages/watch'}
+      ping: {$ref: '#/components/messages/ping'}
+      pong: {$ref: '#/components/messages/pong'}
+
+operations:
+  followBus:
+    action: send
+    channel: {$ref: '#/channels/stream'}
+    summary: What comes by itself, from the moment the stream is open
+    messages:
+      - $ref: '#/channels/stream/messages/busMessage'
+      - $ref: '#/channels/stream/messages/metrics'
+      - $ref: '#/channels/stream/messages/replayEnded'
+  setFilter:
+    action: receive
+    channel: {$ref: '#/channels/stream'}
+    summary: Say which messages from the bus this stream is to have
+    messages: [{$ref: '#/channels/stream/messages/filter'}]
+    reply:
+      channel: {$ref: '#/channels/stream'}
+      messages: [{$ref: '#/channels/stream/messages/filterUpdated'}]
+  setWatched:
+    action: receive
+    channel: {$ref: '#/channels/stream'}
+    summary: Say which subjects the server is to decode for this client. It answers only if the message is wrong.
+    messages: [{$ref: '#/channels/stream/messages/watch'}]
+    reply:
+      channel: {$ref: '#/channels/stream'}
+      messages: [{$ref: '#/channels/stream/messages/error'}]
+  checkStream:
+    action: receive
+    channel: {$ref: '#/channels/stream'}
+    summary: Ask for a sign of life
+    messages: [{$ref: '#/channels/stream/messages/ping'}]
+    reply:
+      channel: {$ref: '#/channels/stream'}
+      messages: [{$ref: '#/channels/stream/messages/pong'}]
+
+components:
+  securitySchemes:
+    token: {type: http, scheme: bearer}
+    tokenInUrl:
+      type: httpApiKey
+      name: token
+      in: query
+      description: For a client that cannot send an `Authorization` header, as a browser page cannot
+
+  messages:
+    busMessage:
+      summary: A message that a node published. It has neither `type` nor `error`.
+      payload: {$ref: './openapi.yaml#/components/schemas/Message'}
+
+    metrics:
+      summary: How busy the bus and the server are, once a second
+      payload:
+        type: object
+        required: [type, bus_utilization, server_cpu]
+        properties:
+          type: {const: metrics}
+          bus_utilization: {$ref: './openapi.yaml#/components/schemas/BusUtilization'}
+          server_cpu: {$ref: './openapi.yaml#/components/schemas/ServerCpu'}
+
+    replayEnded:
+      summary: The recording that was replayed has ended; the server closes the stream after this
+      payload:
+        type: object
+        required: [type, recording_id, finished]
+        properties:
+          type: {const: replay_ended}
+          recording_id: {type: integer}
+          finished: {type: boolean, description: Whether it was played to its end}
+
+    error:
+      summary: The server could not use a message from the client; the stream goes on
+      payload:
+        type: object
+        required: [error]
+        properties:
+          error: {type: string, description: 'What was wrong, for people to read'}
+
+    filter:
+      summary: Send only the messages from the bus that every list here names, in place of the filter before
+      payload:
+        type: object
+        required: [type]
+        properties:
+          type: {const: filter}
+          subject_ids:
+            description: Only messages on these subjects; on all if left out or empty
+            type: array
+            items: {type: integer}
+          node_ids:
+            description: Only messages from these nodes; from all if left out or empty
+            type: array
+            items: {type: integer}
+          message_types:
+            description: Only messages of these types, named as `message_type` has them; of all if left out or empty
+            type: array
+            items: {type: string}
+      examples:
+        - payload: {type: filter, subject_ids: [1620]}
+        - payload: {type: filter}
+
+    filterUpdated:
+      summary: The filter from now on
+      payload:
+        type: object
+        required: [type, filter]
+        properties:
+          type: {const: filter_updated}
+          filter:
+            type: object
+            required: [subject_ids, node_ids, message_types]
+            properties:
+              subject_ids: {type: [array, 'null'], items: {type: integer}}
+              node_ids: {type: [array, 'null'], items: {type: integer}}
+              message_types: {type: [array, 'null'], items: {type: string}}
+
+    watch:
+      summary: Decode these subjects for this client, in place of those it named before
+      payload:
+        type: object
+        required: [type, subject_ids]
+        properties:
+          type: {const: watch}
+          subject_ids: {type: array, items: {type: integer}}
+      examples:
+        - payload: {type: watch, subject_ids: [1620]}
+
+    ping:
+      payload:
+        type: object
+        required: [type]
+        properties:
+          type: {const: ping}
+
+    pong:
+      payload:
+        type: object
+        required: [type]
+        properties:
+          type: {const: pong}

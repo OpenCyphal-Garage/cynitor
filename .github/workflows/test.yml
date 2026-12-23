@@ -121,7 +121,8 @@ jobs:
           cache-dependency-path: mcp_server/requirements.txt
 
       - name: Install dependencies
-        run: pip install -r mcp_server/requirements.txt "pytest>=7,<10"
+        # PyYAML reads spec/, which a test compares with what the tools ask for.
+        run: pip install -r mcp_server/requirements.txt "pytest>=7,<10" "PyYAML>=6,<7"
 
       - name: Run test suite
         working-directory: mcp_server
@@ -172,6 +173,10 @@ jobs:
 
       - name: Call every tool of the MCP adapter on a running server
         run: python tests/integration/mcp_walk.py
+
+      - name: Compare a running server with the specification of its protocol
+        # PyYAML came with the server's requirements, jsonschema with the adapter's.
+        run: python tests/integration/spec_walk.py
 
   e2e:
     name: Frontend end-to-end

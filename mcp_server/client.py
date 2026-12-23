@@ -1,5 +1,6 @@
 """Cynitor's REST API, read only: the tools' one way to the server."""
 
+import re
 import time
 from email.utils import parsedate_to_datetime
 from typing import Any, Optional
@@ -20,6 +21,9 @@ class CynitorClient:
             base_url=url, headers={"Authorization": f"Bearer {token}"} if token else {}, transport=transport,
             # A node with many registers, or one that answers late, takes its time to be read.
             timeout=httpx2.Timeout(60, connect=5))
+        # For the agent's programs, not for the tools: without the name and password that the URL may have for a proxy.
+        self.stream_url = re.sub("^http(s?)://([^/@]*@)?", r"ws\1://", url.rstrip("/")) + "/ws"
+        self.has_token = bool(token)
         self.now = time.time()  # by Cynitor's clock, at its last answer: that of another computer may be off
 
     async def get(self, path: str, **params: Any) -> dict[str, Any]:
