@@ -694,14 +694,17 @@ class DsdlManager:
         self.invalidate_cache()
         if errors:
             return {"ok": False, "error": "\n".join(errors)}
-        # Drop Python's cached module objects for any namespace under
-        # compiled_dir so the scanner's next import_module() picks up the
-        # freshly generated .py files instead of the pre-compile snapshot
-        # already in sys.modules.
         self._refresh_python_module_cache()
         return {"ok": True}
 
     def _refresh_python_module_cache(self) -> None:
+        """Have the scanner's next import of a custom type read what is compiled now, not what was loaded before.
+
+        The public types stay loaded: the running server has clients made of
+        their classes, and pycyphal has a client refuse the request of a class
+        loaded anew, though its name is the same. Only their packages are read
+        again, for types that a public compile added.
+        """
         roots = [r for r in {self.compiled_dir, self.custom_compiled_dir} if r.is_dir()]
         if not roots:
             return
@@ -714,7 +717,10 @@ class DsdlManager:
             return
         for module_name in list(sys.modules):
             top = module_name.split(".", 1)[0]
-            if top in compiled_top_namespaces:
+            if top in _PUBLIC_ROOTS:
+                if self.public_compilable and hasattr(sys.modules[module_name], "__path__"):
+                    importlib.reload(sys.modules[module_name])
+            elif top in compiled_top_namespaces:
                 sys.modules.pop(module_name, None)
 
     @staticmethod
