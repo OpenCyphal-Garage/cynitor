@@ -406,6 +406,15 @@ class TestPlayApi:
         assert (await client.post(url, json={"speed": "fast"})).status == 400
         assert (await client.post(url, json={})).status == 409  # the fixture session is connected
 
+    async def test_play_during_a_replay_is_a_conflict(self, api):
+        client, session = api
+        log = session.raw_logs.start()
+        session.raw_logs.stop()
+        session.scanner, session.replay = None, MagicMock()  # disconnected, and a replay runs
+        resp = await client.post(f"/api/rawlogs/{log.path.name}/play", json={})
+        assert resp.status == 409 and "Replay session is active" in (await resp.json())["error"]
+        session.replay = None
+
     async def test_play_starts_the_session(self, api):
         client, session = api
         log = session.raw_logs.start()

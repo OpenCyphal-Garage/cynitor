@@ -1286,7 +1286,7 @@ POST   /api/rawlogs           → 201 { name, frames, bytes, started_unix, error
 POST   /api/rawlogs/stop      → { name, frames, bytes, started_unix, error }       (409 if none runs)
 GET    /api/rawlogs/{name}    → the file, as an attachment                          (404 if no such log)
 DELETE /api/rawlogs/{name}    → { deleted }                                         (409 while it runs, 404 if no such log)
-POST   /api/rawlogs/{name}/play { speed } → { status, can_interface, can_fd }   (409 if CAN is connected, 404 if no such log, 400 bad speed)
+POST   /api/rawlogs/{name}/play { speed } → { status, can_interface, can_fd }   (409 if CAN is connected or a recording is replayed, 404 if no such log, 400 bad speed)
 ```
 
 **Playback.** `POST /api/rawlogs/{name}/play` opens the log as if it were the bus: the session runs as usual (nodes, subjects, telemetry WebSocket, recordings), with `can_interface` `rawlog:<name>` in `/api/status`. `speed` is 1 (logged pace) to 1000, or 0 for as fast as the file can be read; default 1. Frames the recording Cynitor sent itself are left out, and nothing is sent: GetInfo, register reads and commands get no answer. The session ends by itself at the end of the log, and `POST /api/can/disconnect` ends it earlier.

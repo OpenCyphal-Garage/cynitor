@@ -10,6 +10,7 @@ from aiohttp import web
 
 from api_helpers import ApiHandlers, logger
 from raw_log import list_logs, log_path, sidecar_path
+from session_errors import SessionBusy
 
 
 class RawLogsApi(ApiHandlers):
@@ -87,6 +88,8 @@ class RawLogsApi(ApiHandlers):
         name = request.match_info["name"]
         try:
             await self.session.play_raw_log(name, float(speed))
+        except SessionBusy as e:  # a replay runs, or a session that started meanwhile
+            return web.json_response({"error": str(e)}, status=409)
         except Exception as e:
             logger.error(f"Failed to play raw log {name}: {e}", exc_info=True)
             return web.json_response({"error": str(e)}, status=500)
