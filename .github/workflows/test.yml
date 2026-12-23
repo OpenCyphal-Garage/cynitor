@@ -135,7 +135,10 @@ jobs:
 
   e2e:
     name: Frontend end-to-end
-    runs-on: ubuntu-latest
+    # Not ubuntu-latest, which is Ubuntu 26.04 now: the pinned Playwright
+    # (tests/e2e/requirements.txt) has browsers for Ubuntu up to 24.04, and
+    # 1.65 has them for 26.04. Go back to ubuntu-latest when it is upgraded.
+    runs-on: ubuntu-24.04
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

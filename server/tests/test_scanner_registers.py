@@ -5,8 +5,9 @@ test_scanner_node.py.
 """
 
 import logging
+from contextlib import ExitStack
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import numpy as np
 import pytest
@@ -21,22 +22,32 @@ def name_bytes(name: str):
 
 
 @pytest.fixture
-def uavcan_types(monkeypatch):
-    """Requests and values the fakes can read: the DSDL types are mocks here (see conftest)."""
+def uavcan_types(request):
+    """Requests and values the fakes can read: the DSDL types are mocks here (see conftest).
+
+    They are set with mock.patch, which puts a mock's own attributes back as they were.
+    From pytest 9.2 on, monkeypatch deletes them instead, and an attribute deleted from
+    a MagicMock stays deleted, so the next test could not set it again.
+    """
     register, array = scanner_node.uavcan.register, scanner_node.uavcan.primitive.array
+    patches = ExitStack()
+    request.addfinalizer(patches.close)
+
+    def stub(target, name, value):
+        patches.enter_context(patch.object(target, name, value))
 
     def made_as(kind):
         return lambda **fields: SimpleNamespace(kind=kind, **fields)
 
-    monkeypatch.setattr(register.List_1_0, "Request", lambda index: SimpleNamespace(index=index))
-    monkeypatch.setattr(register.Access_1_0, "Request", lambda name, value=None: SimpleNamespace(name=name, value=value))
-    monkeypatch.setattr(register, "Name_1_0", lambda name: SimpleNamespace(name=name))
-    monkeypatch.setattr(register, "Value_1_0", lambda **fields: SimpleNamespace(**fields))
+    stub(register.List_1_0, "Request", lambda index: SimpleNamespace(index=index))
+    stub(register.Access_1_0, "Request", lambda name, value=None: SimpleNamespace(name=name, value=value))
+    stub(register, "Name_1_0", lambda name: SimpleNamespace(name=name))
+    stub(register, "Value_1_0", lambda **fields: SimpleNamespace(**fields))
     for kind in ("Bit", "Integer64", "Integer32", "Integer16", "Integer8", "Natural64", "Natural32", "Natural16",
                  "Natural8", "Real64", "Real32", "Real16"):
-        monkeypatch.setattr(array, f"{kind}_1_0", made_as(kind))
-    monkeypatch.setattr(scanner_node.uavcan.primitive, "String_1_0", made_as("String"))
-    monkeypatch.setattr(scanner_node.uavcan.primitive, "Unstructured_1_0", made_as("Unstructured"))
+        stub(array, f"{kind}_1_0", made_as(kind))
+    stub(scanner_node.uavcan.primitive, "String_1_0", made_as("String"))
+    stub(scanner_node.uavcan.primitive, "Unstructured_1_0", made_as("Unstructured"))
 
 
 class Node:

@@ -205,6 +205,7 @@ const renderSelectedNodeContent = () => {
 
   if (!node) {
     stopPlotAnim();
+    delete content.dataset.svcTab;  // the placeholder replaces the tab: draw it again once a node is chosen
     if (!state.dashboardConnected) {
       content.innerHTML = state.pendingReconnect
         ? svcStateMsg('<span class="svc-spinner"></span>', 'Reconnecting to backend…', 'Restoring previous session.')

@@ -106,11 +106,11 @@ class CanApi(ApiHandlers):
         allocator = payload.get("allocator")
         if allocator is not None and not isinstance(allocator, bool):
             return web.json_response({"error": "Field 'allocator' must be true or false"}, status=400)
-        # Optional; the session sends nothing. --listen-only stands in likewise.
+        # Optional; the session sends nothing. With --listen-only every session does.
         listen_only = payload.get("listen_only")
         if listen_only is not None and not isinstance(listen_only, bool):
             return web.json_response({"error": "Field 'listen_only' must be true or false"}, status=400)
-        # Optional; the session changes no node. --no-commands stands in likewise.
+        # Optional; the session changes no node. With --no-commands every session does.
         no_commands = payload.get("no_commands")
         if no_commands is not None and not isinstance(no_commands, bool):
             return web.json_response({"error": "Field 'no_commands' must be true or false"}, status=400)

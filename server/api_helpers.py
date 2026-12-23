@@ -43,7 +43,8 @@ def listen_only_refusal(session) -> "web.Response | None":
     """409 for a request that would send on the bus while the session listens only; else None."""
     if getattr(session, "listen_only", False) is True:
         return web.json_response({"error": "The session listens only: Cynitor sends nothing on the bus. "
-                                           "Connect without Listen only to ask nodes anything."}, status=409)
+                                           "Connect without Listen only to ask nodes anything; if Cynitor was "
+                                           "started with --listen-only, restart it without."}, status=409)
     return None
 
 
@@ -55,7 +56,8 @@ def command_refusal(session) -> "web.Response | None":
     if getattr(session, "no_commands", False) is True:
         return web.json_response({"error": "The session takes no commands: Cynitor reads the bus and its "
                                            "nodes but changes none. Connect without No commands to write, "
-                                           "call or update."}, status=409)
+                                           "call or update; if Cynitor was started with --no-commands, "
+                                           "restart it without."}, status=409)
     return None
 
 

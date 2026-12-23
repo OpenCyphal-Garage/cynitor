@@ -362,6 +362,39 @@ class TestAllocator:
         assert s._own_node_ids() == {10}
 
 
+class TestStartupFlags:
+    """--listen-only and --no-commands hold for every session: a request may ask for either, never out of one."""
+
+    @pytest.mark.parametrize("mode", ["listen_only", "no_commands"])
+    @pytest.mark.parametrize("flag, asked, runs_so", [
+        (False, None, False),
+        (False, False, False),
+        (False, True, True),   # for this session
+        (True, None, True),
+        (True, True, True),
+        (True, False, True),   # what the dashboard's Connect sends while its box is unticked
+    ])
+    async def test_a_request_never_undoes_one(self, hubs, monkeypatch, tmp_path, mode, flag, asked, runs_so):
+        import main
+        import scanner_node
+        import telemetry_manager
+        ran = []
+
+        def stop_after_the_scanner(scanner):
+            ran.append(getattr(s, mode))
+            raise RuntimeError("stop after the scanner")
+
+        monkeypatch.setattr(main, "prepare_runtime", lambda *args: None)
+        monkeypatch.setattr(scanner_node, "ScannerNode", lambda register_file, transport=None: MagicMock())
+        monkeypatch.setattr(main.CANSession, "_transport", lambda self, node_id: None)
+        monkeypatch.setattr(main, "FirmwareServer", MagicMock())  # the real one needs compiled DSDL
+        monkeypatch.setattr(telemetry_manager, "TelemetryManager", stop_after_the_scanner)
+        s = main.CANSession(data_dir=tmp_path, **{f"default_{mode}": flag})
+        with pytest.raises(RuntimeError, match="stop after the scanner"):
+            await s.connect("gs_usb:0", bitrate=500_000, **{mode: asked})
+        assert ran == [runs_so]
+
+
 class TestConnectCanFd:
     """A data bitrate opens a hub adapter as CAN FD; SocketCAN decides for itself."""
 
@@ -720,6 +753,51 @@ class TestRegisterNodesRetry:
         assert registered == {42}
         assert 42 not in retry_at
         scanner.add_subscriptions.assert_awaited_once_with(42, {1620: "t.T_1_0"})
+
+
+class TestRegisterNodesAfterADeviceLeaves:
+    """A node-ID whose device moved to another node-ID, or was swapped for another device, gets a new
+    NodeInfo (ScannerNode._migrate_node_state, _refresh_info): the next device there is registered too,
+    not taken for the one registered before."""
+
+    @staticmethod
+    def device(up=True):
+        from node_info import NodeInfo
+        node = NodeInfo(node_id=60)
+        node.has_appeared = node.has_registered_ports = up
+        return node
+
+    def make_scanner(self):
+        scanner = MagicMock()
+        scanner.nodes = {60: self.device()}
+        scanner.node_service_types = {}
+        scanner.update_reg_list = AsyncMock(return_value=({2001: "t.T_1_0"}, {}))
+        scanner.add_subscriptions = AsyncMock()
+        scanner.add_servers = AsyncMock()
+        return scanner
+
+    @pytest.mark.asyncio
+    async def test_the_next_device_on_a_vacated_node_id_is_registered(self):
+        from main import register_nodes
+        scanner, registered = self.make_scanner(), set()
+        await register_nodes(scanner, registered)
+        vacated = scanner.nodes[60] = self.device(up=False)  # its device moved to another node-ID
+        await register_nodes(scanner, registered)
+        assert registered == set()
+        vacated.has_appeared = vacated.has_registered_ports = True  # the next device comes up there
+        await register_nodes(scanner, registered)
+        await register_nodes(scanner, registered)  # and is registered once
+        assert registered == {60} and vacated.registered
+        assert scanner.update_reg_list.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_also_when_it_is_up_before_the_loop_looks(self):
+        from main import register_nodes
+        scanner, registered = self.make_scanner(), set()
+        await register_nodes(scanner, registered)
+        scanner.nodes[60] = self.device()  # swapped, the new device already up
+        await register_nodes(scanner, registered)
+        assert registered == {60} and scanner.update_reg_list.await_count == 2
 
 
 class TestAdapterOverflows:
