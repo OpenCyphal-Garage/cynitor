@@ -204,6 +204,12 @@ class CANSession:
         # vs replay based on which is non-None, and connect()/start_replay()
         # refuse to run while the other side is active.
         self.replay: Optional["ReplayManager"] = None
+        self.new_source = asyncio.Event()  # see _wake_streams
+
+    def _wake_streams(self) -> None:
+        """Have the open streams that wait for telemetry or a replay follow the new one now, so they miss nothing of its start."""
+        self.new_source.set()
+        self.new_source = asyncio.Event()
 
     @property
     def is_running(self) -> bool:
@@ -306,10 +312,23 @@ class CANSession:
                 from scanner_node import ScannerNode
                 from telemetry_manager import TelemetryManager
 
+                logger.info("Initializing EventLogger...")
+                event_logger = await self.ensure_event_logger()
+                saved_identities = await event_logger.load_identity_map()
+                saved_node_data = await event_logger.load_all_node_data()
+
+                # It hears the bus from here on, so nothing is awaited until what it hears is stored.
                 logger.info("Initializing ScannerNode...")
                 self.scanner = ScannerNode(register_file=str(self.data_dir / SCANNER_DB),
                                            transport=self._transport(node_id))
                 stack.callback(self._close_scanner)
+                stack.push_async_callback(self._stop_event_logger)  # before the scanner, whose identity map it saves
+                if saved_identities:
+                    self.scanner.identity_map.load_snapshot(saved_identities)
+                if saved_node_data:
+                    self.scanner.identity_map.load_node_data(saved_node_data)
+                self.scanner.on_node_event = event_logger.log_node_event
+                self.scanner.on_node_data_save = event_logger.save_node_data
                 self.scanner.offline = offline
                 self.scanner.listen_only = self.listen_only = listen_only
                 self.no_commands = no_commands
@@ -327,6 +346,7 @@ class CANSession:
 
                 logger.info("Initializing TelemetryManager...")
                 self.telemetry = TelemetryManager(self.scanner)
+                self._wake_streams()
                 await self.telemetry.start()
                 stack.push_async_callback(self._stop_telemetry)
 
@@ -339,21 +359,6 @@ class CANSession:
                     self._open_capture_tap, self._own_node_ids,
                     decode_errors=hub is None or hub.spec.partition(":")[0] in ("gs_usb", "rawlog"))
                 stack.callback(self._stop_frame_capture)  # before the hub and the scanner, which its tap listens to
-
-                logger.info("Initializing EventLogger...")
-                event_logger = await self.ensure_event_logger()
-                stack.push_async_callback(self._stop_event_logger)
-
-                saved_identities = await event_logger.load_identity_map()
-                if saved_identities:
-                    self.scanner.identity_map.load_snapshot(saved_identities)
-
-                saved_node_data = await event_logger.load_all_node_data()
-                if saved_node_data:
-                    self.scanner.identity_map.load_node_data(saved_node_data)
-
-                self.scanner.on_node_event = event_logger.log_node_event
-                self.scanner.on_node_data_save = event_logger.save_node_data
 
                 logger_queue = self.telemetry.subscribe(max_queue=5000, label="logger")
                 self._tasks = [
@@ -634,7 +639,7 @@ class CANSession:
             for node_id, subjects in info.get("publishers", {}).items():
                 try:
                     await self._live_scanner.add_subscriptions(int(node_id), {int(s): t for s, t in subjects.items()})
-                except Exception as exc:  # e.g. a custom type that is no longer compiled
+                except Exception as exc:  # e.g. a sidecar that was edited by hand
                     logger.warning("Raw log %s: cannot decode node %s's subjects: %s", name, node_id, exc)
             player.play()
         except BaseException:
@@ -698,6 +703,7 @@ class CANSession:
             self.replay = None
 
         self.replay._on_finish = _on_finish
+        self._wake_streams()
         try:
             return await self.replay.start(start_offset_s=start_offset_s)
         except Exception:

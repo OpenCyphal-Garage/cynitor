@@ -407,7 +407,7 @@ class ScannerServices:
         results = []
         for cid in node.client_ServiceIDs:
             cid_int = int(cid)
-            type_str = type_map.get(cid_int)
+            type_str = type_map.get(cid_int) or self.FIXED_SERVICES.get(cid_int)
             server_nodes = []
             for nid, n in self.all_nodes.items():
                 if nid == node_id or not n.has_appeared or n.has_disappeared:

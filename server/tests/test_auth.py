@@ -1,5 +1,6 @@
 """Tests for the optional bearer-token auth middleware on WebSocketServer."""
 
+import asyncio
 import re
 
 import pytest
@@ -25,6 +26,7 @@ def _make_session():
     s.can_data_bitrate = None
     s.can_fd = False
     s.replay = None
+    s.new_source = asyncio.Event()
     s.event_logger = None
     s.connect = AsyncMock()
     s.disconnect = AsyncMock()

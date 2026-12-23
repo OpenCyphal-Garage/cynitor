@@ -335,6 +335,13 @@ class TestSidecar:
         sidecar_path(path).write_text(json.dumps(written))
         assert read_sidecar(path) == kept
 
+    def test_what_the_session_did_not_know_is_no_damage(self, tmp_path, caplog):
+        """Cynitor leaves its own node-ID out listening only, and the bit rates on SocketCAN, which keeps them itself."""
+        path = _log_with(tmp_path, [_heartbeat(50, 0)])
+        write_sidecar(path, {"version": 1, "own_node_id": None, "bitrate": None, "data_bitrate": None, "fd": True})
+        assert read_sidecar(path) == {"fd": True}
+        assert caplog.text == ""
+
     def test_fd_frames_detected(self, tmp_path):
         classic = _log_with(tmp_path, [_heartbeat(50, 0)])
         assert not log_has_fd_frames(classic)
@@ -398,6 +405,15 @@ class TestPlayApi:
         assert (await client.post(url, json={"speed": -1})).status == 400
         assert (await client.post(url, json={"speed": "fast"})).status == 400
         assert (await client.post(url, json={})).status == 409  # the fixture session is connected
+
+    async def test_play_during_a_replay_is_a_conflict(self, api):
+        client, session = api
+        log = session.raw_logs.start()
+        session.raw_logs.stop()
+        session.scanner, session.replay = None, MagicMock()  # disconnected, and a replay runs
+        resp = await client.post(f"/api/rawlogs/{log.path.name}/play", json={})
+        assert resp.status == 409 and "Replay session is active" in (await resp.json())["error"]
+        session.replay = None
 
     async def test_play_starts_the_session(self, api):
         client, session = api

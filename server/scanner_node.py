@@ -257,13 +257,13 @@ class ScannerNode(ScannerRegisters, ScannerServices):
         in lowercase ("uavcan.register.access.1.0"), and the class lookup then
         fails. When the exact name does not exist and exactly one type in the
         namespace matches it ignoring case, that one is meant. Anything else --
-        an unknown namespace, an exact match, no match, several -- is returned
-        unchanged.
+        an unknown namespace, a name that is none ("", ".foo.Bar_1_0"), an exact
+        match, no match, several -- is returned unchanged.
         """
         namespace, _, name = module_name.rpartition(".")
         try:
             module = importlib.import_module(namespace)
-        except ImportError:
+        except (ImportError, TypeError, ValueError):
             return module_name
         if hasattr(module, name):
             return module_name
@@ -277,23 +277,30 @@ class ScannerNode(ScannerRegisters, ScannerServices):
         return ports("publishers"), ports("servers")
 
     async def add_subscriptions(self, node_id: int, dsdl_pub_messages: dict[int, str]) -> None:
-        """Decode every subject the node publishes, subscribing to those not decoded yet."""
+        """Decode every subject the node publishes, subscribing to those not decoded yet.
+
+        One whose type is not compiled, as a device's own types are not until
+        the user adds their DSDL, is left undecoded, or as the user has it decoded.
+        """
         for subject_id, message_type in dsdl_pub_messages.items():
             self.active_publishers.setdefault(subject_id, set()).add(node_id)
-
-            # "uavcan.primitive.String_1_0" -> module "uavcan.primitive", class "String_1_0"
-            namespace, _, data_type = message_type.rpartition('.')
-            if not namespace:
+            if '.' not in message_type:
                 continue
 
-            if subject_id in self.user_subject_types:
+            by_the_user = subject_id in self.user_subject_types
+            subscribed = None if by_the_user else self.subject_types.get(subject_id)
+            if subscribed is not None:
+                if self._major_type(subscribed) != self._major_type(message_type):
+                    self._report_type_conflict(subject_id, node_id, message_type, subscribed)
+                continue
+            try:
+                data_type_class = self._message_class(message_type)
+            except ValueError as exc:
+                logging.warning(f"Node {node_id} publishes subject {subject_id}, which is not decoded: {exc}")
+                continue
+            if by_the_user:
                 self.set_subject_type(subject_id, None)  # a register's word over the user's guess
-            subscribed = self.subject_types.get(subject_id)
-            if subscribed is None:
-                data_type_class = getattr(importlib.import_module(namespace), data_type)
-                self._subscribe(subject_id, data_type_class, message_type)
-            elif self._major_type(subscribed) != self._major_type(message_type):
-                self._report_type_conflict(subject_id, node_id, message_type, subscribed)
+            self._subscribe(subject_id, data_type_class, message_type)
 
     SAMPLE_EXTENT = 4096  # bytes kept of each payload sample_subject collects
 
@@ -325,7 +332,7 @@ class ScannerNode(ScannerRegisters, ScannerServices):
         namespace, _, name = message_type.rpartition('.')
         try:
             data_type_class = getattr(importlib.import_module(namespace), name)
-        except (ImportError, AttributeError, ValueError):
+        except (ImportError, AttributeError, TypeError, ValueError):
             raise ValueError(f"{message_type} is not a compiled DSDL type") from None
         if hasattr(data_type_class, "Request"):
             raise ValueError(f"{message_type} is a service type, not a message type")
@@ -985,7 +992,11 @@ class ScannerNode(ScannerRegisters, ScannerServices):
             if client:
                 client.close()
 
-        for tracker in (self._prev_health, self._prev_mode, self._prev_uptime, self._uptime_before_drop):
+        # A drop of the uptime that is not judged yet may be another node's, which took the old node-ID.
+        uptime = self._uptime_before_drop.pop(old_node_id, None)
+        if uptime is not None:
+            self._prev_uptime[old_node_id] = uptime
+        for tracker in (self._prev_health, self._prev_mode, self._prev_uptime):
             val = tracker.pop(old_node_id, None)
             if val is not None:
                 tracker[new_node_id] = val

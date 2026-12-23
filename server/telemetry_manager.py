@@ -67,6 +67,9 @@ class TelemetryManager:
                 await self._loop_task
             except asyncio.CancelledError:
                 pass
+        for queue in self.subscribers:
+            if not queue.full():  # else its stream finds out once it has sent these
+                queue.put_nowait(None)  # the end: the streams wait for what comes next
         logger.info("TelemetryManager stopped")
 
     def subscribe(self, max_queue: int = 100, label: str = "client") -> asyncio.Queue:

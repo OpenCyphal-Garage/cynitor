@@ -262,6 +262,35 @@ class TestTestNodes:
             transport.close()
 
 
+class TestWhatTheScannerHearsFirst:
+    """It hears the bus from its start on, so what stores that, and what is known of the nodes, is in place by then."""
+
+    async def test_it_is_stored_and_the_known_nodes_are_loaded(self, monkeypatch, hubs, tmp_path):
+        import main
+        import scanner_node
+        import telemetry_manager
+        scanner = MagicMock(on_node_event=None, on_node_data_save=None)
+        in_place = []
+
+        async def first_await_after_the_scanner():
+            in_place.extend([scanner.on_node_event is not None, scanner.on_node_data_save is not None,
+                             scanner.identity_map.load_snapshot.called])
+            raise RuntimeError("stop after the scanner")
+
+        monkeypatch.setattr(main, "prepare_runtime", lambda *args: None)
+        monkeypatch.setattr(scanner_node, "ScannerNode", lambda register_file, transport=None: scanner)
+        monkeypatch.setattr(main.CANSession, "_transport", lambda self, node_id: None)
+        monkeypatch.setattr(main, "FirmwareServer", MagicMock())  # the real one needs compiled DSDL
+        monkeypatch.setattr(telemetry_manager, "TelemetryManager", lambda scanner: MagicMock(start=first_await_after_the_scanner))
+        s = main.CANSession(data_dir=tmp_path)
+        events = await s.ensure_event_logger()
+        await events.save_identity_map([{"unique_id": "a1", "current_node_id": 42, "previous_node_ids": [],
+                                         "last_seen_unix": 1.0, "node_name": "motor"}])
+        with pytest.raises(RuntimeError, match="stop after the scanner"):
+            await s.connect("gs_usb:0", bitrate=500_000)
+        assert in_place == [True, True, True]
+
+
 class TestAllocator:
     """Cynitor gives plug-and-play nodes their node-IDs only when asked to (see allocator)."""
 

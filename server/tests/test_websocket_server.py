@@ -36,6 +36,7 @@ def _make_session(is_running=False, can_interface=None):
     session.can_data_bitrate = None
     session.can_fd = False
     session.replay = None
+    session.new_source = asyncio.Event()
     session.event_logger = None
     session.frame_capture = None
     session.test_nodes.identify.return_value = None  # no node on the bus is a test node
