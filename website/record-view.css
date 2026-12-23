@@ -342,6 +342,11 @@
   flex-basis: 100%;
 }
 
+/* The bus it came from: a serial port's name can be longer than the card is wide. */
+.record-bus {
+  overflow-wrap: anywhere;
+}
+
 .record-badge {
   font-size: 0.625rem;
   text-transform: uppercase;
