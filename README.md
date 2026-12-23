@@ -154,7 +154,7 @@ allocator only. It has a dark and a light theme, reconnects by itself, keeps
 your layout in the browser, and needs no internet access.
 [website/README.md](website/README.md) describes every view in full.
 
-An AI agent, such as Claude, can look at the bus through Cynitor too, with the
+An AI agent can look at the bus through Cynitor too, with the
 [MCP server](mcp_server/README.md) in this repository: it reads, and changes
 nothing.
 

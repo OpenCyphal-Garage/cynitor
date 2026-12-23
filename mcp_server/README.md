@@ -4,7 +4,7 @@ An [MCP](https://modelcontextprotocol.io/) (Model Context Protocol) server with 
 
 ## What This Does
 
-The adapter runs as a process of its own beside the Cynitor server and turns an agent's tool calls into requests to Cynitor's REST API. An agent (Claude, or any other MCP client) can then answer questions such as:
+The adapter runs as a process of its own beside the Cynitor server and turns an agent's tool calls into requests to Cynitor's REST API. An agent (any MCP client) can then answer questions such as:
 
 - "What nodes are on the bus?" → `list_nodes` → `GET /api/nodes`
 - "How is node 42 configured?" → `get_node_registers(42)` → `GET /api/registers/42`
@@ -96,7 +96,7 @@ Each tool is marked read-only for the agent's client (`readOnlyHint`), and the a
 ## Architecture
 
 ```
-AI agent (Claude)
+AI agent
     ↓ MCP (stdio)
 MCP server (this)
     ↓ HTTP (localhost)
@@ -129,7 +129,7 @@ mcp_server/
 
 **A separate process.** The server imports pycyphal, python-can and aiohttp, which take seconds to load. With HTTP between them, the adapter can restart without touching the CAN session, and the other way round.
 
-**stdio first.** It needs no network setup and works with Claude Code and Claude Desktop as it is. Streamable HTTP can follow if a remote MCP client needs it.
+**stdio first.** It needs no network setup: an MCP client on the same computer starts the adapter itself. Streamable HTTP can follow if a remote MCP client needs it.
 
 ## Roadmap
 
