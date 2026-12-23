@@ -25,7 +25,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install ruff==0.6.9
-      - run: ruff check server tools tests
+      - run: ruff check server tools tests mcp_server
 
   types:
     name: Type check
@@ -94,6 +94,34 @@ jobs:
         working-directory: server
         run: python -m coverage report --format=markdown --sort=cover >> "$GITHUB_STEP_SUMMARY"
 
+  mcp-adapter:
+    # mcp_server/ is a program of its own, with its own libraries. Its tests
+    # mock Cynitor's API; the integration job has the two together.
+    name: MCP adapter (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest it runs on, which gets the last MCP SDK made for it, and
+        # the newest, which gets the newest SDK.
+        python-version: ['3.10', '3.13']
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: mcp_server/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r mcp_server/requirements.txt "pytest>=7,<10"
+
+      - name: Run test suite
+        working-directory: mcp_server
+        run: python -m pytest tests/ -v
+
   integration:
     # A whole CAN session through the CAN hub on a virtual bus: the real
     # Cyphal stack, which the backend unit tests mock. It is the path every
@@ -132,6 +160,13 @@ jobs:
 
       - name: Walk the API of a running server on the simulated bus
         run: python tests/integration/api_walk.py
+
+      - name: Install the MCP adapter's dependencies
+        # Not earlier: the steps above must pass on the server's requirements alone.
+        run: pip install -r mcp_server/requirements.txt
+
+      - name: Call every tool of the MCP adapter on a running server
+        run: python tests/integration/mcp_walk.py
 
   e2e:
     name: Frontend end-to-end

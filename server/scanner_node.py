@@ -1144,6 +1144,11 @@ class ScannerNode(ScannerRegisters, ScannerServices):
     def close(self) -> None:
         self._node.close()
 
+    def node_health(self, node_id: int) -> Optional[str]:
+        """The health in the node's latest heartbeat (e.g. CAUTION), or None if none was seen."""
+        health = self._prev_health.get(node_id)
+        return None if health is None else self.HEALTH_NAMES.get(health, str(health))
+
     def node_mode(self, node_id: int) -> Optional[str]:
         """The mode in the node's latest heartbeat (e.g. SOFTWARE_UPDATE), or None if none was seen."""
         mode = self._prev_mode.get(node_id)

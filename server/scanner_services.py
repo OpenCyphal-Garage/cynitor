@@ -138,7 +138,7 @@ class ScannerServices:
             request = self._build_request(client, service_type, attributes)
 
             logging.info(f"Sending request for {service_type} on node {node_id}, service {service_id}:")
-            for attr_name in [a.name for a in request._MODEL_.attributes]:
+            for attr_name in [a.name for a in request._MODEL_.fields_except_padding]:
                 logging.info(f"  {attr_name}: {getattr(request, attr_name)} (type: {type(getattr(request, attr_name)).__name__})")
 
             # pycyphal's client gives up after its own 1 s unless told otherwise.
@@ -185,7 +185,7 @@ class ScannerServices:
             raise ValueError(f"No Request class found for service {service_type}")
         request = request_class()
 
-        for attr in request._MODEL_.attributes:
+        for attr in request._MODEL_.fields_except_padding:
             logging.debug(f"Processing attribute: name={attr.name}, data_type={str(attr.data_type)}")
             try:
                 composite = isinstance(attr.data_type, CompositeType)
@@ -339,7 +339,7 @@ class ScannerServices:
                         mod = importlib.import_module(ns or "")  # no namespace: refused, as below
                         svc_cls = getattr(mod, sn)
                         fields = []
-                        for attr in svc_cls.Request._MODEL_.attributes:
+                        for attr in svc_cls.Request._MODEL_.fields_except_padding:
                             fields.append(self._describe_field(attr))
                         services.append({
                             "service_id": sid_int,
@@ -381,7 +381,7 @@ class ScannerServices:
             try:
                 module = importlib.import_module(namespace)
                 service_class = getattr(module, service_name)
-                for attr in service_class.Request._MODEL_.attributes:
+                for attr in service_class.Request._MODEL_.fields_except_padding:
                     fields.append(self._describe_field(attr))
             except Exception as e:
                 logging.warning(f"Cannot introspect request fields for {full_type}: {e}")
@@ -433,7 +433,7 @@ class ScannerServices:
         if is_composite:
             try:
                 sub_fields = []
-                for sub_attr in attr.data_type.attributes:
+                for sub_attr in attr.data_type.fields_except_padding:
                     sub_fields.append({
                         "name": sub_attr.name,
                         "type": str(sub_attr.data_type),
