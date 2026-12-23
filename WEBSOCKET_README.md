@@ -1395,7 +1395,7 @@ When replay terminates — naturally at the end of the recording, or because a c
 
 ### Subject types
 
-Cynitor decodes a subject when a publisher names its type in its registers (`uavcan.pub.<name>.type`) or the subject-ID is a fixed one. For any other subject the user can set the type; it is saved in the data folder (`subject_types.json`) and applied on every connect, raw-log playback included.
+Cynitor decodes a subject when a publisher names its type in its registers (`uavcan.pub.<name>.type`) and that type is compiled, or the subject-ID is a fixed one. For any other subject, such as one of a device's own type whose DSDL has not been added, the user can set the type; it is saved in the data folder (`subject_types.json`) and applied on every connect, raw-log playback included.
 
 ```http
 PUT    /api/subjects/{subject_id}/type { type } → { subject_id, type }   (400 not a compiled message type, 409 registers name it or not connected)
@@ -1403,7 +1403,7 @@ DELETE /api/subjects/{subject_id}/type          → { subject_id, type: null }
 GET    /api/subjects/{subject_id}/type-guesses  → { samples, matches, candidates: [{type, custom, preview}] }   (409 already decoded or not connected)
 ```
 
-`type` is a DSDL name, `uavcan.si.unit.velocity.Vector3.1.0` (the compiled spelling `..._1_0` works too). The registers' word wins: once a publisher names the subject's type, the user's type stops applying.
+`type` is a DSDL name, `uavcan.si.unit.velocity.Vector3.1.0` (the compiled spelling `..._1_0` works too). The registers' word wins: once a publisher names the subject's type, and it is compiled, the user's type stops applying.
 
 `type-guesses` listens to the subject for 3 s (up to 20 messages) and returns the compiled message types every payload fits: decoded and encoded again, it gives back exactly the same bytes (on CAN FD, plus the zeros that fill a frame up). Up to 100, best first: plausible values (no NaN, infinity, or float beyond 1e12 or below 1e-12), then custom types, then types without a fixed subject-ID of their own. `preview` is the latest payload decoded as that type. `samples` is 0 if nothing was published on the subject meanwhile.
 

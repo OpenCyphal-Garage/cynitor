@@ -634,7 +634,7 @@ class CANSession:
             for node_id, subjects in info.get("publishers", {}).items():
                 try:
                     await self._live_scanner.add_subscriptions(int(node_id), {int(s): t for s, t in subjects.items()})
-                except Exception as exc:  # e.g. a custom type that is no longer compiled
+                except Exception as exc:  # e.g. a sidecar that was edited by hand
                     logger.warning("Raw log %s: cannot decode node %s's subjects: %s", name, node_id, exc)
             player.play()
         except BaseException:
