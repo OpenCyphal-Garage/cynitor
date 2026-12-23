@@ -335,6 +335,13 @@ class TestSidecar:
         sidecar_path(path).write_text(json.dumps(written))
         assert read_sidecar(path) == kept
 
+    def test_what_the_session_did_not_know_is_no_damage(self, tmp_path, caplog):
+        """Cynitor leaves its own node-ID out listening only, and the bit rates on SocketCAN, which keeps them itself."""
+        path = _log_with(tmp_path, [_heartbeat(50, 0)])
+        write_sidecar(path, {"version": 1, "own_node_id": None, "bitrate": None, "data_bitrate": None, "fd": True})
+        assert read_sidecar(path) == {"fd": True}
+        assert caplog.text == ""
+
     def test_fd_frames_detected(self, tmp_path):
         classic = _log_with(tmp_path, [_heartbeat(50, 0)])
         assert not log_has_fd_frames(classic)
