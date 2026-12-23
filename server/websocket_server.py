@@ -91,10 +91,11 @@ class WebSocketServer(CanApi, RawLogsApi, TestNodesApi, FirmwareApi, NodesApi, R
         # view explicitly started capture.
         self.capture_clients: dict[web.WebSocketResponse, asyncio.Queue] = {}
 
-        # App and runner. Auth middleware runs first so unauthorized requests
-        # never reach the CORS layer or the handlers.
+        # App and runner. The origin check comes first, so that a page which may
+        # use the API can also read why its token is refused; auth comes next, so
+        # that no unauthorized request reaches a handler.
         self.app = web.Application(middlewares=[
-            self._auth_middleware, self._cors_middleware, self._dashboard_cache_middleware,
+            self._cors_middleware, self._auth_middleware, self._dashboard_cache_middleware,
         ])
         self.app.on_response_prepare.append(self._add_security_headers)
         self.runner: Optional[web.AppRunner] = None

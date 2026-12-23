@@ -136,6 +136,13 @@ class TestAuthEnforced:
         resp = await secured_client.get("/ws?token=wrong")
         assert resp.status == 401
 
+    @pytest.mark.asyncio
+    async def test_a_dashboard_served_separately_can_read_the_401(self, secured_client):
+        # The browser hid it for want of the header, so that dashboard never asked for the token.
+        resp = await secured_client.get("/api/status", headers={"Origin": "http://localhost:5500"})
+        assert resp.status == 401
+        assert resp.headers["Access-Control-Allow-Origin"] == "http://localhost:5500"
+
 
 class TestMonitorToken:
     """CYNITOR_MONITOR_TOKEN opens what reads, and nothing that changes something."""
