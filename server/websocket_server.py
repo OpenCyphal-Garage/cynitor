@@ -350,10 +350,15 @@ class WebSocketServer(CanApi, RawLogsApi, TestNodesApi, FirmwareApi, NodesApi, R
         # aiohttp matches resources in registration order, so every /api and
         # /ws route above wins over the catch-all static mount below.
         if self.website_dir:
+            # An address the API lacks is no file either: the mount's own 404 has no body to say so.
+            self.app.router.add_get('/api/{unknown:.*}', self._unknown_address)
             self.app.router.add_get('/', self._serve_index)
             self.app.router.add_get('/config.js', self._serve_config_js)
             self.app.router.add_static('/', self.website_dir)
             logger.info("Serving the dashboard from %s", self.website_dir)
+
+    async def _unknown_address(self, _request: web.Request) -> web.StreamResponse:
+        raise web.HTTPNotFound()
 
     async def _serve_index(self, _request: web.Request) -> web.StreamResponse:
         assert self.website_dir is not None  # routed only when there is one
