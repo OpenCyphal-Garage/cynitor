@@ -1,7 +1,8 @@
 name: Dependency audit
 
 # Known advisories in what server/requirements.txt resolves to today, once a
-# week and on demand: a release bundles what was current on its build day.
+# week and on demand: a release bundles what was current on its build day. The
+# MCP adapter's requirements likewise, which its users install themselves.
 on:
   schedule:
     - cron: '0 6 * * 1'
@@ -20,4 +21,4 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install pip-audit==2.7.3
-      - run: pip-audit -r server/requirements.txt
+      - run: pip-audit -r server/requirements.txt -r mcp_server/requirements.txt

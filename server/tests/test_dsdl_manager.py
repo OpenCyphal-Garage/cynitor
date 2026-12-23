@@ -1,5 +1,6 @@
 """Tests for DsdlManager: the module-cache refresh, where custom types live, and compiling them."""
 
+import importlib
 import sys
 import threading
 import types
@@ -75,6 +76,25 @@ class TestRefreshPythonModuleCache:
             assert "unrelated_pkg3" in sys.modules
         finally:
             sys.modules.pop("unrelated_pkg3", None)
+
+    def test_the_public_types_stay_loaded_and_new_ones_are_found(self, mgr: DsdlManager, monkeypatch) -> None:
+        """The running server has clients made of their classes, which refuse a request of a class loaded anew."""
+        package = mgr.compiled_dir / "reg"
+        package.mkdir()
+        (package / "Speed_1_0.py").write_text("class Speed_1_0: pass\n")
+        (package / "__init__.py").write_text("from reg.Speed_1_0 import Speed_1_0\n")
+        monkeypatch.syspath_prepend(str(mgr.compiled_dir))
+        try:
+            speed = importlib.import_module("reg").Speed_1_0
+            (package / "Force_1_0.py").write_text("class Force_1_0: pass\n")
+            (package / "__init__.py").write_text("from reg.Speed_1_0 import Speed_1_0\nfrom reg.Force_1_0 import Force_1_0\n")
+            mgr._refresh_python_module_cache()
+            reg = importlib.import_module("reg")
+            assert reg.Speed_1_0 is speed
+            assert hasattr(reg, "Force_1_0")
+        finally:
+            for name in ("reg", "reg.Speed_1_0", "reg.Force_1_0"):
+                sys.modules.pop(name, None)
 
 
 class TestRunCompilationRefreshHook:

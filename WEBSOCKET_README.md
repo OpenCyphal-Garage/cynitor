@@ -2,6 +2,8 @@
 
 The API reference of Cynitor's server: the REST endpoints and the WebSocket stream the dashboard uses, for scripts and other clients.
 
+A part of it is a promise to other programs: what it takes to monitor a bus is specified in [spec/](spec/README.md), in OpenAPI and AsyncAPI, with a version of its own. The rest serves the dashboard and may change with any release.
+
 ## Architecture
 
 ```
@@ -101,9 +103,27 @@ Protected requests must present the token as:
 
 A wrong token waits a quarter of a second for its `401`. The server warns at start if the token is shorter than 16 characters.
 
-Unauthenticated requests get `HTTP 401 {"error": "missing or invalid token"}`. With the variable unset the server runs open — same behaviour as before this option existed. The frontend prompts the user to paste the token on the first 401 and stores it in `localStorage` under `cynitor.auth.token`.
+Unauthenticated requests get `HTTP 401 {"error": "missing or invalid token"}` with `WWW-Authenticate: Bearer`. With the variable unset the server runs open — same behaviour as before this option existed. The frontend prompts the user to paste the token on the first 401 and stores it in `localStorage` under `cynitor.auth.token`.
 
 When a terminal is attached, the server prints the token once at startup so it can be copied into the dashboard. It is written straight to stderr rather than logged: the log buffer is served through `/api/logs` and rendered in the dashboard's log panel, and a service manager captures stdout into the system journal, so logging it would scatter copies. Runs without a terminal, which is every supervised run, print nothing.
+
+#### A token that can only monitor
+
+`CYNITOR_MONITOR_TOKEN` (`monitor-token` in `cynitor.toml`) is a second token, for whoever may look but not change anything, such as an AI agent (see [mcp_server/README.md](mcp_server/README.md)). It is presented as the first one is, and opens every `GET` and the `/ws` stream. The server refuses it every other method:
+
+```http
+HTTP/1.1 403 Forbidden
+Content-Type: application/problem+json; charset=utf-8
+WWW-Authenticate: Bearer error="insufficient_scope"
+
+{"type": "about:blank", "title": "Forbidden", "status": 403,
+ "detail": "This token can only monitor: it reads, and changes nothing",
+ "error": "This token can only monitor: it reads, and changes nothing"}
+```
+
+The token limits nothing by itself, as a server without `CYNITOR_AUTH_TOKEN` lets everyone do everything: set alone, or to the same value, it is refused at start (exit 2).
+
+Reading may still send on the bus: `GET /api/registers/{node_id}` asks the node for its registers. Only `--listen-only` keeps Cynitor silent.
 
 #### Browser origin policy
 
@@ -230,6 +250,7 @@ Telemetry events (filtered per client):
     "subject_rate": 5.0,
     "message_type": "Heartbeat_1_0",
     "publisher_node_id": 42,
+    "unique_id": "d74f8b69aec418254d455fc1960a5932",
     "payload_bytes": 7,
     "attributes": [
         {"attribute": "uptime", "value": 12345, "unit": "s"},
@@ -241,6 +262,8 @@ Telemetry events (filtered per client):
 ```
 
 `rate` is this publisher's message rate on the subject, in Hz (one decimal, over the last 10 s). `subject_rate` is the subject's total over its publishers still sending: with five nodes publishing Heartbeat at 1 Hz, each event carries `rate` 1.0 and `subject_rate` 5.0. A publisher whose last message is older than three of its periods (two seconds at least) no longer counts in it, the rule by which the dashboard calls a subject silent. Both are computed when a message arrives, so a subject that stops altogether sends no new value: the dashboard tells that from the time of its last message. Events recorded before `subject_rate` existed lack it, and there `rate` was the subject total.
+
+`unique_id` is the publisher's unique-ID in hex, `null` while it is not known. `publisher_node_id` is `null` for a message sent anonymously.
 
 A service-ID mask, as `uavcan.node.port.List`'s `servers` and `clients` carry (512 bits), is the list of the service-IDs it sets: `{"attribute": "servers", "value": [430, 435]}`; a subject-ID list sent as a mask (8192 bits) likewise, as `publishers.mask`.
 
@@ -275,13 +298,15 @@ Filter acknowledgement (sent in response to a client `filter` message):
 ```json
 {
     "type": "filter_updated",
-    "subject_ids": [7509, 7510],
-    "node_ids": [1, 2],
-    "message_types": ["Heartbeat_1_0"]
+    "filter": {
+        "subject_ids": [7509, 7510],
+        "node_ids": [1, 2],
+        "message_types": ["Heartbeat_1_0"]
+    }
 }
 ```
 
-Each field echoes the active filter for the client. Empty / omitted dimensions mean "match anything in that dimension".
+`filter` echoes the active filter for the client. Empty / omitted dimensions, `null` in the echo, mean "match anything in that dimension".
 
 Pong (sent in response to a client `ping` message):
 ```json
@@ -353,7 +378,14 @@ These do not include a `type` field; the bare `error` key signals a protocol-lev
 
 ### REST API
 
-Every endpoint answers an error with a `4xx` or `5xx` status and `{"error": "<message>"}`, sometimes with more fields that say more (such as `available_interfaces`).
+Every endpoint answers an error with a `4xx` or `5xx` status and a problem as RFC 9457 defines it, of the type `application/problem+json`:
+
+```json
+{"type": "about:blank", "title": "Not Found", "status": 404,
+ "detail": "No data for subject 1620", "error": "No data for subject 1620"}
+```
+
+`title` is what the status means, `detail` what went wrong. `error` has the same text as `detail`; the errors shown below leave out the rest. Some have more fields that say more (such as `available_interfaces`), and a service call that fails has its own `status` (`"timeout"` or `"error"`) in place of the number. `GET /api/health` answers what it always does, also with a `503`.
 
 **Get server status (connection state, available interfaces, bus load):**
 ```bash
@@ -363,6 +395,7 @@ curl http://localhost:8080/api/status
 Response:
 ```json
 {
+    "protocol_version": "1.0.0",
     "status": "running",
     "can_interface": "vcan0",
     "can_bitrate": null,
@@ -387,6 +420,8 @@ Response:
     "decode_on_demand": false
 }
 ```
+
+`protocol_version` is the version of the protocol specified in [spec/](spec/README.md) that this server speaks.
 
 `decode_on_demand` is whether the server decodes only the subjects watched or recorded (see [Decode on Demand](#5-decode-on-demand)); `POST /api/decoding` switches it.
 
@@ -736,6 +771,8 @@ Response:
             "unique_id": [215, 79, 139, 105, 174, 196, 24, 37, 77, 69, 95, 193, 150, 10, 89, 50],
             "unique_id_hex": "d74f8b69aec418254d455fc1960a5932",
             "uptime": 8285,
+            "health": "NOMINAL",
+            "mode": "OPERATIONAL",
             "has_disappeared": false,
             "has_responded_to_getinfo": true,
             "name": "org.dontpanic.pycyphal.examples.publisher_si",
@@ -758,6 +795,8 @@ Response:
             "unique_id": [171, 18, 205, 52, 239, 86, 120, 144, 0, 0, 0, 0, 222, 173, 190, 239],
             "unique_id_hex": "ab12cd34ef56789000000000deadbeef",
             "uptime": 1200,
+            "health": null,
+            "mode": null,
             "has_disappeared": true,
             "has_responded_to_getinfo": true,
             "name": "org.example.displaced_node",
@@ -776,6 +815,8 @@ Response:
     }
 }
 ```
+
+`health` (`"NOMINAL"`, `"ADVISORY"`, `"CAUTION"`, `"WARNING"`) and `mode` (`"OPERATIONAL"`, `"INITIALIZATION"`, `"MAINTENANCE"`, `"SOFTWARE_UPDATE"`) are those of the node's latest heartbeat, and `null` while it is offline.
 
 A node that is one of the test nodes Cynitor runs (see "Test nodes" below) carries `"test_node": "<test id>"`: matched by its unique-ID, so one stopped keeps it, or, while one runs, by its node-ID.
 
@@ -915,6 +956,8 @@ Response:
     ]
 }
 ```
+
+`request_fields` are the fields a call can set; the type's constants and padding are not among them.
 
 Returns `404` if the node is not found, `503` if CAN is not connected.
 
@@ -1175,7 +1218,18 @@ DELETE /api/recordings/{rec_id}[?purge=true] → { deleted, purged }
 
 A POST without `end_unix` starts a live recording; `end_unix` stays `null` until stopped (manually or by hitting a limit). Stats use `now()` for the upper bound.
 
-A recording row contains: `id`, `name`, `start_unix`, `end_unix`, `filter`, `notes`, `created_at`, `max_length_seconds`, `max_events`, `stop_on_limit`, `auto_stopped`, `event_count`, `events_source`, plus computed `subjects`, `duration_seconds`.
+A recording row contains: `id`, `name`, `start_unix`, `end_unix`, `filter`, `notes`, `created_at`, `max_length_seconds`, `max_events`, `stop_on_limit`, `auto_stopped`, `event_count`, `events_source`, `buses`, plus computed `subjects`, `duration_seconds`.
+
+`buses` says which CAN bus the events come from, so that recordings made over different adapters can be told apart:
+
+```json
+"buses": [
+  { "interface": "gs_usb:0", "bitrate": 500000, "data_bitrate": 2000000, "fd": true,
+    "cynitor_version": "1.6.0", "since_unix": 1764690000.0 }
+]
+```
+
+There is one, unless CAN was connected to another bus, or Cynitor was updated, while the recording ran: the events from a bus's `since_unix` on, up to the next one's, come from it. `interface` is spelled as in `/api/status`. The rates are in bit/s: those Cynitor opened the adapter at, on SocketCAN those the kernel has set, for a raw log being played those it was logged at; `null` where they are not known (a `vcan`), and `data_bitrate` on Classic CAN too. `buses` is empty while a recording waits for CAN, and in recordings an older Cynitor made. Quick save lists the buses connected in the time it covers, as far back as this run of the server knows: what it holds from before the first one's `since_unix` comes from a bus that is not known. The JSONL export's header has them, the CSV export does not.
 
 #### Limits and auto-stop
 
@@ -1244,7 +1298,7 @@ POST   /api/rawlogs           → 201 { name, frames, bytes, started_unix, error
 POST   /api/rawlogs/stop      → { name, frames, bytes, started_unix, error }       (409 if none runs)
 GET    /api/rawlogs/{name}    → the file, as an attachment                          (404 if no such log)
 DELETE /api/rawlogs/{name}    → { deleted }                                         (409 while it runs, 404 if no such log)
-POST   /api/rawlogs/{name}/play { speed } → { status, can_interface, can_fd }   (409 if CAN is connected, 404 if no such log, 400 bad speed)
+POST   /api/rawlogs/{name}/play { speed } → { status, can_interface, can_fd }   (409 if CAN is connected or a recording is replayed, 404 if no such log, 400 bad speed)
 ```
 
 **Playback.** `POST /api/rawlogs/{name}/play` opens the log as if it were the bus: the session runs as usual (nodes, subjects, telemetry WebSocket, recordings), with `can_interface` `rawlog:<name>` in `/api/status`. `speed` is 1 (logged pace) to 1000, or 0 for as fast as the file can be read; default 1. Frames the recording Cynitor sent itself are left out, and nothing is sent: GetInfo, register reads and commands get no answer. The session ends by itself at the end of the log, and `POST /api/can/disconnect` ends it earlier.
@@ -1274,7 +1328,7 @@ Use this to surface "what's available for quick-save" and to estimate observed m
 
 ### Replay (`/api/replay/*`)
 
-A recording stored under `recording_events` can be streamed back through the same WebSocket the live telemetry flows on. Replay events carry the `replay: true` field but otherwise look identical to live events — frontends consume them through their normal cache path.
+A recording stored under `recording_events` can be streamed back through the same WebSocket the live telemetry flows on. Replay events carry the `replay: true` field but otherwise look identical to live events — frontends consume them through their normal cache path. A stream that is open already gets them from the first one on.
 
 **Invariant:** replay is mutually exclusive with an active CAN session. Starting replay while CAN is connected returns `409`; calling `/api/can/connect` while a replay is running returns `409` with the same body shape. Only one replay session at a time; multiple browser tabs all watch the same one.
 
@@ -1353,7 +1407,7 @@ When replay terminates — naturally at the end of the recording, or because a c
 
 ### Subject types
 
-Cynitor decodes a subject when a publisher names its type in its registers (`uavcan.pub.<name>.type`) or the subject-ID is a fixed one. For any other subject the user can set the type; it is saved in the data folder (`subject_types.json`) and applied on every connect, raw-log playback included.
+Cynitor decodes a subject when a publisher names its type in its registers (`uavcan.pub.<name>.type`) and that type is compiled, or the subject-ID is a fixed one. For any other subject, such as one of a device's own type whose DSDL has not been added, the user can set the type; it is saved in the data folder (`subject_types.json`) and applied on every connect, raw-log playback included.
 
 ```http
 PUT    /api/subjects/{subject_id}/type { type } → { subject_id, type }   (400 not a compiled message type, 409 registers name it or not connected)
@@ -1361,7 +1415,7 @@ DELETE /api/subjects/{subject_id}/type          → { subject_id, type: null }
 GET    /api/subjects/{subject_id}/type-guesses  → { samples, matches, candidates: [{type, custom, preview}] }   (409 already decoded or not connected)
 ```
 
-`type` is a DSDL name, `uavcan.si.unit.velocity.Vector3.1.0` (the compiled spelling `..._1_0` works too). The registers' word wins: once a publisher names the subject's type, the user's type stops applying.
+`type` is a DSDL name, `uavcan.si.unit.velocity.Vector3.1.0` (the compiled spelling `..._1_0` works too). The registers' word wins: once a publisher names the subject's type, and it is compiled, the user's type stops applying.
 
 `type-guesses` listens to the subject for 3 s (up to 20 messages) and returns the compiled message types every payload fits: decoded and encoded again, it gives back exactly the same bytes (on CAN FD, plus the zeros that fill a frame up). Up to 100, best first: plausible values (no NaN, infinity, or float beyond 1e12 or below 1e-12), then custom types, then types without a fixed subject-ID of their own. `preview` is the latest payload decoded as that type. `samples` is 0 if nothing was published on the subject meanwhile.
 

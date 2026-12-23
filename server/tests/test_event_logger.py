@@ -774,6 +774,49 @@ class TestEventLogger:
         assert loaded["uid_async"]["servers"] == [384, 385, 430]
 
 
+CAN0 = {"interface": "can0", "bitrate": 500_000, "data_bitrate": None, "fd": False,
+        "cynitor_version": "1.6.0", "since_unix": 1000.0}
+GS_USB = {**CAN0, "interface": "gs_usb:0", "since_unix": 2000.0}
+
+
+class TestRecordingBuses:
+    """Which buses a recording's events come from."""
+
+    @pytest.mark.asyncio
+    async def test_a_recording_keeps_the_buses_it_is_made_on(self, logger):
+        rec_id = await logger.create_recording(name="x", start_unix=1500.0, buses=[CAN0, GS_USB])
+        rec = await logger.get_recording(rec_id)
+        # From its own start on, not from when the bus was connected before it.
+        assert rec["buses"] == [{**CAN0, "since_unix": 1500.0}, GS_USB]
+        assert [r["buses"] for r in await logger.list_recordings()] == [rec["buses"]]
+
+    @pytest.mark.asyncio
+    async def test_a_bus_connected_while_it_runs_is_added_once(self, logger):
+        waiting = await logger.create_recording(name="started without CAN", start_unix=900.0)
+        stopped = await logger.create_recording(name="stopped", start_unix=900.0)
+        await logger.stop_recording(stopped)
+        assert (await logger.get_recording(waiting))["buses"] == []
+        upgraded = {**GS_USB, "cynitor_version": "1.7.0", "since_unix": 3000.0}
+        for bus in (CAN0, {**CAN0, "since_unix": 1500.0}, GS_USB, upgraded):  # the second: can0 connected again
+            await logger.add_bus(bus)
+        assert (await logger.get_recording(waiting))["buses"] == [CAN0, GS_USB, upgraded]
+        assert (await logger.get_recording(stopped))["buses"] == []
+
+    @pytest.mark.asyncio
+    async def test_a_database_from_before_lists_its_recordings_without_buses(self, db_path):
+        with sqlite3.connect(db_path) as conn:  # as Cynitor 1.6.0 made it
+            conn.execute("CREATE TABLE recordings (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, "
+                         "start_unix REAL NOT NULL, end_unix REAL, filter_json TEXT, notes TEXT, "
+                         "created_at REAL NOT NULL, max_length_seconds REAL, max_events INTEGER, "
+                         "stop_on_limit INTEGER DEFAULT 0, auto_stopped INTEGER DEFAULT 0, "
+                         "event_count INTEGER DEFAULT 0, events_source TEXT DEFAULT 'global')")
+            conn.execute("INSERT INTO recordings (name, start_unix, end_unix, created_at) VALUES ('old', 1, 2, 1)")
+            conn.execute("PRAGMA user_version = 1")
+        el = EventLogger(db_path=db_path)
+        el.init_db_sync()
+        assert [(r["name"], r["buses"]) for r in await el.list_recordings()] == [("old", [])]
+
+
 class TestRecordsSubject:
     """What a recording in progress takes must stay decoded while Cynitor decodes on demand."""
 
@@ -918,3 +961,14 @@ class TestWriteFailures:
         await el.log_service_calls([{"service_id": 430}] * 3)
         await el.log_node_event(42, "first_seen")
         assert el.dropped_events == 3 and el.write_error == "disk I/O error"
+
+    @pytest.mark.asyncio
+    async def test_a_bus_that_cannot_be_written_does_not_stop_the_connect(self, db_path):
+        el = EventLogger(db_path=db_path)
+        el.init_db_sync()
+
+        def full_disk(*args):
+            raise sqlite3.OperationalError("disk I/O error")
+        el._add_bus_sync = full_disk
+        await el.add_bus(CAN0)
+        assert el.dropped_events == 0 and el.write_error == "disk I/O error"

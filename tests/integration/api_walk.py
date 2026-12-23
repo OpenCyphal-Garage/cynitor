@@ -18,7 +18,8 @@ Checks, in order:
   5. the connect contract: 409 while connected, 400 for an interface type
      the API does not open;
   6. reconnecting the bus leaves no offline device behind (the demo's
-     unique-ID is the same every start);
+     unique-ID is the same every start), and its registers still read after
+     a custom type was compiled;
   7. listening only: the session reconnects sending nothing, and register
      reads and sequences are refused with 409;
   8. a server with a token refuses a request without it (401) and takes one
@@ -63,13 +64,14 @@ def free_port() -> int:
 class Server:
     """main.py in a process of its own, and its API."""
 
-    def __init__(self, data_dir: Path, args: list[str], token: str | None = None) -> None:
+    def __init__(self, data_dir: Path, args: list[str], token: str | None = None,
+                 monitor_token: str | None = None) -> None:
         self.port = free_port()
         self.base = f"http://127.0.0.1:{self.port}"
         self.token = token
-        env = {k: v for k, v in os.environ.items() if k not in ("UAVCAN__NODE__ID", "CYNITOR_AUTH_TOKEN")}
-        if token:
-            env["CYNITOR_AUTH_TOKEN"] = token
+        tokens = {"CYNITOR_AUTH_TOKEN": token, "CYNITOR_MONITOR_TOKEN": monitor_token}
+        env = {k: v for k, v in os.environ.items() if k != "UAVCAN__NODE__ID" and k not in tokens}
+        env.update({k: v for k, v in tokens.items() if v})
         self.log = open(data_dir / "server.log", "w")
         self.proc = subprocess.Popen(
             [sys.executable, "main.py", "--port", str(self.port), "--data-dir", str(data_dir),
@@ -205,6 +207,10 @@ def walk(data_dir: Path, bus: str) -> None:
               f"it downloads as candump lines ({len(lines)})")
 
         # 5
+        server.request("POST", "/api/dsdl/custom/type", {"namespace": "walk", "type_name": "Speed", "version": "1.0",
+                                                          "source_text": "float32 rpm\n@sealed\n"})
+        code, body = server.request("POST", "/api/dsdl/compile", {"scope": "custom"})
+        check(code == 200, f"a custom type compiles: {code} {body}")
         code, _ = server.request("POST", "/api/can/connect", {"interface": bus})
         check(code == 409, f"a second connect is refused while connected: {code}")
         server.request("POST", "/api/can/disconnect", {})
@@ -218,11 +224,16 @@ def walk(data_dir: Path, bus: str) -> None:
             server.request("POST", "/api/can/connect", {"interface": bus})
             server.wait_until(lambda: named_node(server))
             server.request("POST", "/api/can/disconnect", {})
+        registrations = lambda: (data_dir / "server.log").read_text(errors="replace").count("registered with")
+        before = registrations()
         server.request("POST", "/api/can/connect", {"interface": bus})
         server.wait_until(lambda: named_node(server))
         nodes = server.request("GET", "/api/nodes")[1]["nodes"]
         ghosts = [k for k, n in nodes.items() if not k.isdigit() or n.get("has_disappeared")]
         check(not ghosts, f"reconnecting leaves no offline device behind ({sorted(nodes)})")
+        server.wait_until(lambda: registrations() > before)
+        code, body = server.request("GET", f"/api/registers/{node_id}")
+        check(code == 200 and len(body["registers"]) == len(names), f"its registers still read ({len(body['registers'])} of them)")
         server.request("POST", "/api/can/disconnect", {})
 
         # 7

@@ -1,0 +1,5 @@
+# The MCP Python SDK. Version 2 renamed FastMCP to MCPServer, so 1.x does not
+# do. 2.3 is the last one for Python 3.10, which pip then picks by itself.
+mcp>=2.3,<3
+# The HTTP client the SDK brings along; client.py asks Cynitor through it.
+httpx2>=2.10,<3

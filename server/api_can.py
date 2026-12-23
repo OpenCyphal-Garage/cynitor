@@ -12,6 +12,7 @@ from bus_errors import BusErrors
 from can_config import api_interface_error, is_explicit_spec, is_socketcan, resolve_bitrate, resolve_data_bitrate, socketcan_device
 from cyphal_v11 import V11Traffic
 from session_errors import SessionBusy
+from version import PROTOCOL_VERSION
 
 
 class CanApi(ApiHandlers):
@@ -31,6 +32,7 @@ class CanApi(ApiHandlers):
         bus_load = self.session.bus_load
         available = await asyncio.to_thread(discover_can_interfaces)
         return web.json_response({
+            "protocol_version": PROTOCOL_VERSION,
             "status": "running" if self.session.is_running else "idle",
             "can_interface": self.session.can_interface,
             # None for SocketCAN, whose bitrate the kernel sets.

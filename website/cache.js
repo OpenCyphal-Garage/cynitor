@@ -266,6 +266,14 @@ const pruneNodeCache = () => {
       if (Number.isInteger(sid)) knownSubjectIds.add(sid);
     }
   }
+  // And what is heard all the same: a Cyphal v1.1 device sends no Heartbeat and no Port List.
+  for (const [nodeId, events] of state.latestByNode) {
+    for (const [sid, event] of events) {
+      if (!isEventFresh(event)) continue;
+      knownNodeIds.add(nodeId);
+      knownSubjectIds.add(sid);
+    }
+  }
 
   for (const nodeId of [...state.latestByNode.keys()]) {
     if (!knownNodeIds.has(nodeId)) {

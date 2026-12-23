@@ -375,6 +375,21 @@ const _formatCardMeta = (rec) => {
   return `${start.toLocaleString()} → ${endLabel} · ran ${duration}`;
 };
 
+// "can0 · 500 kbit/s": a bus a recording came from.
+const _busLabel = (bus) =>
+  `${bus.interface} · ${formatCanRates(bus.bitrate, bus.data_bitrate, bus.fd) || 'Classic CAN'}`;
+
+// The buses a recording came from: one, or each in turn if CAN was connected
+// to another while it ran. Nothing where none is known: it waits for CAN, or
+// an older Cynitor made it.
+const _busesHtml = (rec) => {
+  const buses = rec.buses || [];
+  if (!buses.length) return '';
+  const detail = buses.map((bus) => `${_busLabel(bus)}, from ${new Date(bus.since_unix * 1000).toLocaleString()},`
+    + ` recorded by Cynitor ${bus.cynitor_version}`).join('\n');
+  return `<span class="record-meta record-bus" title="${escapeHtml(detail)}">${escapeHtml(buses.map(_busLabel).join(' → '))}</span>`;
+};
+
 // Which limit stopped a recording. Its events cap cut it short of its time,
 // which is worth a look; its time limit is how it was meant to end.
 const _autoStop = (rec) => {
@@ -439,6 +454,7 @@ const _buildCard = (rec) => {
       ${legacy ? '<span class="record-badge" title="Legacy bookmark (Phase 1); reads from the shared events buffer">bookmark</span>' : ''}
       ${stop ? `<span class="record-badge${stop.short ? ' record-badge-warn' : ''}" title="${stop.title}">${escapeHtml(stop.text)}</span>` : ''}
       <span class="record-meta">${escapeHtml(_formatCardMeta(rec))}</span>
+      ${_busesHtml(rec)}
     </div>
     <div class="record-card-bars">
       ${_progressBarHtml('Time', _timeProgressPct(rec), _formatTimeRight(rec), !rec.max_length_seconds)}

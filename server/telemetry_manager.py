@@ -67,6 +67,9 @@ class TelemetryManager:
                 await self._loop_task
             except asyncio.CancelledError:
                 pass
+        for queue in self.subscribers:
+            if not queue.full():  # else its stream finds out once it has sent these
+                queue.put_nowait(None)  # the end: the streams wait for what comes next
         logger.info("TelemetryManager stopped")
 
     def subscribe(self, max_queue: int = 100, label: str = "client") -> asyncio.Queue:
@@ -148,6 +151,8 @@ class TelemetryManager:
                     "unique_id": unique_id,
                     "unique_id_hex": unique_id_hex,
                     "uptime": self._to_builtin_int(getattr(node, "uptime", None)),
+                    "health": self.scanner.node_health(node_id),
+                    "mode": self.scanner.node_mode(node_id),
                     "has_disappeared": node.has_disappeared,
                     "has_responded_to_getinfo": node.has_responded_to_getInfo,
                     "name": self._decode_name_field(info_response.name) if info_response else self._offline_name(node_id),
@@ -174,6 +179,8 @@ class TelemetryManager:
                 "unique_id": snap.get("unique_id"),
                 "unique_id_hex": uid,
                 "uptime": snap.get("uptime"),
+                "health": None,
+                "mode": None,
                 "has_disappeared": True,
                 "has_responded_to_getinfo": bool(snap),
                 "name": snap.get("name") or ghost["name"],
@@ -200,10 +207,10 @@ class TelemetryManager:
 
     def get_service_schema(self, node_id: int) -> Optional[dict[str, Any]]:
         """Return service metadata and request field schema for a node."""
-        services = self.scanner.get_service_schema(node_id)
-        if not services and not self.scanner.all_nodes.get(node_id, None):
+        node = self.scanner.all_nodes.get(node_id)
+        if not node or not node.has_appeared:
             return None
-        return {"node_id": node_id, "services": services}
+        return {"node_id": node_id, "services": self.scanner.get_service_schema(node_id)}
 
     def get_client_info(self, node_id: int) -> Optional[dict[str, Any]]:
         """Return enriched client port info: type names and possible server nodes."""

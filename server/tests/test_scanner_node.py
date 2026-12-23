@@ -208,6 +208,12 @@ class TestTypeNameCase:
     def test_unknown_namespace_is_left_alone(self, compiled):
         assert ScannerNode._canonical_type_name("vendor.thing.Foo_1_0") == "vendor.thing.Foo_1_0"
 
+    @pytest.mark.parametrize("name", ["", "Foo_1_0", ".vendor.Foo_1_0"])
+    def test_a_name_that_is_none_stays_as_it_is(self, name):
+        assert ScannerNode._canonical_type_name(name) == name
+        with pytest.raises(ValueError, match="not a compiled DSDL type"):
+            ScannerNode._message_class(name)
+
     def test_ambiguous_match_is_not_guessed(self):
         module = types.SimpleNamespace(Foo_1_0=object(), FOO_1_0=object())
         with patch("scanner_node.importlib.import_module", return_value=module):
@@ -648,6 +654,17 @@ class TestRestartOrNodeIdConflict:
         heartbeats(node, 51, 1002)
         assert [e[0] for e in node.events] == ["node_id_conflict", "node_id_conflict"]
 
+    @pytest.mark.parametrize("uptimes, events", [((1001, 1002), []), ((1, 2), ["restart_suspected"])])
+    def test_a_node_that_moves_from_a_node_id_that_another_takes(self, uptimes, events):
+        """The other's heartbeat came from its old node-ID: no conflict on the new one; a restart meanwhile still is one."""
+        node = make_event_node()
+        node.active_publishers, node.node_service_types, node.service_metadata, node.service_clients = {}, {}, {}, {}
+        node._prev_health, node._prev_mode, node._prev_ports, node.all_nodes = {}, {}, {}, {}
+        heartbeats(node, 1000, 0)
+        node._migrate_node_state(42, 43, "a1")
+        heartbeats(node, *uptimes, node_id=43)
+        assert [e[0] for e in node.events] == ["node_id_migration", *events]
+
     def test_early_uptime_drop_is_not_judged(self):
         node = make_event_node()
         heartbeats(node, 3, 0, 1)  # uptime too small to tell anything
@@ -688,6 +705,29 @@ class TestSubjectTypes:
         assert node.subscribed == [(1620, "ns.T_1_0")]  # still decoded as the first
         assert node.events == [("type_conflict", {"subject_id": 1620, "type": other, "decoded_as": "ns.T_1_0"})]
 
+    async def test_a_type_that_is_not_compiled_leaves_the_other_subjects_decoded(self, node, caplog):
+        await node.add_subscriptions(10, {1620: "acme.Own_1_0", 1621: "ns.T_1_0"})
+        assert node.subscribed == [(1621, "ns.T_1_0")]
+        assert "acme.Own_1_0" in caplog.text
+
+    async def test_a_type_that_is_not_compiled_is_a_conflict_too(self, node):
+        await node.add_subscriptions(10, {1620: "ns.T_1_0"})
+        await node.add_subscriptions(11, {1620: "acme.Own_1_0"})
+        assert [event for event, _ in node.events] == ["type_conflict"]
+
+    async def test_the_users_type_stays_while_the_registers_type_is_not_compiled(self, node):
+        node.subject_types[1620] = node.user_subject_types[1620] = "ns.U_1_0"
+        await node.add_subscriptions(10, {1620: "acme.Own_1_0"})
+        assert node.subject_types[1620] == "ns.U_1_0" and node.events == []
+
+
+class TestClientInfo:
+    def test_a_standard_service_has_its_type(self):
+        node = make_event_node()
+        node.node_service_types = {}
+        node.all_nodes = {42: types.SimpleNamespace(has_appeared=True, has_clients=True, client_ServiceIDs=[408, 123])}
+        assert [(c["service_id"], c["full_type"]) for c in node.get_client_info(42)] == [(408, "uavcan.file.Read_1_1"), (123, None)]
+
 
 class TestDiagnosticSubscriptionIsPermanent:
     def test_cleanup_keeps_it_but_drops_others(self):
@@ -716,7 +756,7 @@ class TestServiceCallFields:
             _MODEL_ = types.SimpleNamespace(fields=[types.SimpleNamespace(name="x"), types.SimpleNamespace(name="y")])
 
         class Request:
-            _MODEL_ = types.SimpleNamespace(attributes=[
+            _MODEL_ = types.SimpleNamespace(fields_except_padding=[
                 types.SimpleNamespace(name="point", data_type=MagicMock(spec=CompositeType)),
             ])
 
@@ -767,7 +807,7 @@ class TestExecuteCommand:
         info.server_ServiceIDs = [435]
         node.all_nodes = {42: info}
         node.node_service_types, node.service_metadata = {}, {}
-        request = types.SimpleNamespace(_MODEL_=types.SimpleNamespace(attributes=[
+        request = types.SimpleNamespace(_MODEL_=types.SimpleNamespace(fields_except_padding=[
             types.SimpleNamespace(name="command", data_type="saturated uint16"),
             types.SimpleNamespace(name="parameter", data_type="saturated uint8[<=255]"),
         ]))
@@ -918,3 +958,12 @@ class TestArrayAttributes:
         node._extract_value("flags", np.array([True, False]), results)  # other bools stay as they are
         assert results == [{"attribute": "publishers.mask", "value": [7509, 7510]},
                            {"attribute": "flags", "value": [True, False]}]
+
+
+class TestNodeHealth:
+    def test_from_the_latest_heartbeat(self):
+        node, _ = make_node({})
+        node._prev_health = {42: 2, 43: 9}
+        assert node.node_health(42) == "CAUTION"
+        assert node.node_health(43) == "9"
+        assert node.node_health(44) is None

@@ -159,6 +159,15 @@ class TestApiKeepsPriority:
         assert resp.content_type == "application/json"
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("path", ["/api/nothing", "/api/", "/api/can/connect"])  # the last one takes POST only
+    async def test_an_address_the_api_lacks_is_no_missing_file(self, client, path):
+        # The 404 of the static mount has no body, and every error of the API says what went wrong.
+        resp = await client.get(path)
+        assert (resp.status, resp.content_type) == (404, "application/problem+json")
+        body = await resp.json(content_type=None)
+        assert (body["title"], body["status"]) == ("Not Found", 404)
+
+    @pytest.mark.asyncio
     async def test_missing_asset_is_404_not_index(self, client):
         resp = await client.get("/nope.js")
         assert resp.status == 404

@@ -222,7 +222,8 @@ def read_sidecar(log: Path) -> dict:
             kept[key] = _port_types(info[key])
     if isinstance(info.get("names"), dict):
         kept["names"] = {str(k): v for k, v in info["names"].items() if str(k).isdigit() and isinstance(v, str)}
-    if any(key not in kept or kept[key] != info[key] for key in info if key != "version"):
+    # A null is what the session did not know, its own node-ID listening only for one.
+    if any(kept.get(key) != info[key] for key in info if key != "version"):
         logger.warning("Raw log %s: its sidecar has entries that do not fit; they are ignored", log.name)
     return kept
 

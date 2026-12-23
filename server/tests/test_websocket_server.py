@@ -36,6 +36,7 @@ def _make_session(is_running=False, can_interface=None):
     session.can_data_bitrate = None
     session.can_fd = False
     session.replay = None
+    session.new_source = asyncio.Event()
     session.event_logger = None
     session.frame_capture = None
     session.test_nodes.identify.return_value = None  # no node on the bus is a test node
@@ -103,6 +104,41 @@ class TestHealthCheck:
         data = await resp.json()
         assert data["can_status"] == "running"
         assert data["can_interface"] == "vcan0"
+
+
+class TestErrors:
+    """Every error of the API is a problem as RFC 9457 has it, and keeps the `error` that it always had."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("method, path, status, title", [
+        ("GET", "/api/latest/subject/1620", 503, "Service Unavailable"),
+        ("GET", "/api/nothing", 404, "Not Found"),               # aiohttp's own errors, which are plain text
+        ("DELETE", "/api/status", 405, "Method Not Allowed"),
+        ("GET", "/ws", 400, "Bad Request"),                       # no WebSocket handshake
+    ])
+    async def test_every_error_is_a_problem(self, client, method, path, status, title):
+        resp = await client.request(method, path)
+        body = await resp.json(content_type="application/problem+json")
+        assert (resp.status, body["type"], body["title"], body["status"]) == (status, "about:blank", title, status)
+        assert body["detail"] and body["detail"] == body["error"]
+
+    @pytest.mark.asyncio
+    async def test_a_page_of_another_website_gets_one_too(self, client):
+        resp = await client.get("/api/status", headers={"Origin": "https://example.org"})
+        assert (resp.status, resp.content_type) == (403, "application/problem+json")
+
+    @pytest.mark.asyncio
+    async def test_headers_of_the_error_stay(self, client):
+        resp = await client.delete("/api/status", headers={"Origin": "http://localhost:5500"})
+        assert "GET" in resp.headers["Allow"]
+        assert resp.headers["Access-Control-Allow-Origin"] == "http://localhost:5500"
+
+    @pytest.mark.asyncio
+    async def test_the_health_check_stays_as_it_is(self, client, session):
+        session.wanted_can = "vcan0"
+        resp = await client.get("/api/health")
+        assert (resp.status, resp.content_type) == (503, "application/json")
+        assert (await resp.json())["status"] == "degraded"
 
 
 class TestStatus:
@@ -1124,7 +1160,8 @@ class TestServiceCall:
         resp = await client.post("/api/services/42/100/call", json={"attributes": {}})
         assert resp.status == 504
         data = await resp.json()
-        assert data["status"] == "timeout"
+        assert data["status"] == "timeout"  # the dashboard reads it: not the 504 of a problem's own `status`
+        assert data["title"] == "Gateway Timeout"
 
     @pytest.mark.asyncio
     async def test_call_to_a_node_that_went_offline(self, client, session):
@@ -1613,9 +1650,8 @@ class TestDsdlCompile:
                 mgr.save_type(namespace, "Reading", "1.0", "uint8 x\n@sealed\n")
             monkeypatch.setattr(mgr, "_compile", lambda target, lookups, output, label: [f"{label}: broken"])
             broken = await c.post("/api/dsdl/compile", json={"scope": "custom"})
-            answers = [(nothing.status, await nothing.json()), (broken.status, await broken.json())]
-        assert answers == [(422, {"error": "No custom types to compile"}),
-                           (422, {"error": "custom/alpha: broken\ncustom/beta: broken"})]
+            answers = [(resp.status, (await resp.json())["error"]) for resp in (nothing, broken)]
+        assert answers == [(422, "No custom types to compile"), (422, "custom/alpha: broken\ncustom/beta: broken")]
 
 
 class TestDsdlDeleteNamespace:
