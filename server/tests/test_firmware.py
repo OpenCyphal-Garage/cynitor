@@ -90,6 +90,13 @@ class TestBeginUpdate:
                 await session.begin_firmware_update(42, "motor-1.2.app.bin")
         assert 42 not in session.firmware.updates
 
+    async def test_a_second_that_is_refused_leaves_the_first(self, session):
+        with patch.object(firmware, "send_update_command", AsyncMock(side_effect=[0, 5])):
+            running = await session.begin_firmware_update(42, "motor-1.2.app.bin")
+            with pytest.raises(RuntimeError, match="bad state"):
+                await session.begin_firmware_update(42, "motor-1.2.app.bin")
+        assert session.firmware.updates[42] is running
+
     async def test_unknown_file(self, session):
         with pytest.raises(FileNotFoundError):
             await session.begin_firmware_update(42, "nothing.bin")

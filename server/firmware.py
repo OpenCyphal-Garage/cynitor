@@ -134,6 +134,7 @@ async def begin_update(firmware: Optional[FirmwareServer], node, folder: Path, n
         raise FileNotFoundError(f"No firmware file {name}")
     if firmware is None:
         raise RuntimeError("Cynitor cannot send here: a raw log is playing, or it has no node-ID")
+    before = firmware.updates.get(node_id)
     # Followed from before the command: the node may start reading at once.
     update = firmware.begin(node_id, name, path.stat().st_size)
     try:
@@ -144,7 +145,10 @@ async def begin_update(firmware: Optional[FirmwareServer], node, folder: Path, n
             reason = COMMAND_STATUS[status] if status < len(COMMAND_STATUS) else f"status {status}"
             raise RuntimeError(f"Node {node_id} refused the update: {reason}")
     except BaseException:
-        firmware.updates.pop(node_id, None)
+        if before is None:
+            firmware.updates.pop(node_id, None)
+        else:
+            firmware.updates[node_id] = before  # it may still run: a node refuses a second one meanwhile
         raise
     logger.info("Node %d is updating from %s (%d bytes)", node_id, name, update["bytes"])
     return update
