@@ -39,6 +39,8 @@ def _synthesize_nodes_from_recording(db_path, recording_id: int) -> dict:
                 "unique_id": None,
                 "unique_id_hex": r["unique_id"],
                 "uptime": None,
+                "health": None,
+                "mode": None,
                 "has_disappeared": False,
                 "has_responded_to_getinfo": False,
                 "name": f"Node {nid}",

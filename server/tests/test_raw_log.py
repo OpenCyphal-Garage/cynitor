@@ -5,7 +5,7 @@ import datetime
 import json
 import time
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import ANY, AsyncMock, MagicMock
 
 import can
 import pytest
@@ -34,7 +34,7 @@ class TestRawLogFile:
                 for m in back] == [
             (0x107D552A, False, False, False, True, 1727500000.25),
             (0x123, True, True, False, False, 1727500000.5),
-            (0, False, False, True, True, 1727500000.75),
+            (ANY, False, False, True, True, 1727500000.75),  # python-can keeps its error class from 4.7 on
         ]
         assert bytes(back[1].data) == bytes(range(12))
         assert log.frames == 3

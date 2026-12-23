@@ -4,6 +4,7 @@ import asyncio
 import datetime
 import pytest
 from unittest.mock import MagicMock
+from node_info import NodeInfo
 from telemetry_manager import TelemetryManager
 
 
@@ -187,3 +188,31 @@ class TestDroppedCounts:
         # The newest event is the one kept.
         assert client.get_nowait()["subject_id"] == 3
         assert logger_q.qsize() == 3
+
+
+class TestNodesInfo:
+    """What GET /api/nodes answers."""
+
+    def test_a_node_has_the_health_and_mode_of_its_latest_heartbeat(self, manager, mock_scanner):
+        for node_id in (42, 43):
+            mock_scanner.all_nodes[node_id] = NodeInfo(node_id=node_id)
+            mock_scanner.all_nodes[node_id].has_appeared = True
+        mock_scanner.node_health = {42: "CAUTION"}.get
+        mock_scanner.node_mode = {42: "MAINTENANCE"}.get
+        nodes = manager.get_all_nodes_info()["nodes"]
+        assert (nodes[42]["health"], nodes[42]["mode"]) == ("CAUTION", "MAINTENANCE")
+        assert (nodes[43]["health"], nodes[43]["mode"]) == (None, None)  # offline: its last ones are forgotten
+
+    def test_a_device_whose_node_id_another_took_has_neither(self, manager, mock_scanner):
+        mock_scanner.identity_map.detached_identities.return_value = [
+            {"unique_id_hex": "ab12", "name": "org.example.ghost", "previous_node_ids": [37], "snapshot": {"uptime": 5}}]
+        ghost = manager.get_all_nodes_info()["nodes"]["uid:ab12"]
+        assert (ghost["health"], ghost["mode"]) == (None, None)
+
+    def test_a_node_never_seen_has_no_services_to_tell_of(self, manager, mock_scanner):
+        # The scanner has an entry for each node-ID there is: the API answered that such a node serves nothing.
+        mock_scanner.all_nodes = {42: NodeInfo(node_id=42), 43: NodeInfo(node_id=43)}
+        mock_scanner.all_nodes[43].has_appeared = True
+        mock_scanner.get_service_schema.return_value = []
+        assert manager.get_service_schema(42) is None
+        assert manager.get_service_schema(43) == {"node_id": 43, "services": []}

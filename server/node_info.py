@@ -61,6 +61,10 @@ class NodeInfo:
         self.has_disappeared = False
         self.has_published_port_list = False
         self.has_registered_ports = False
+        # Set by main.register_nodes once its registers are read and its clients made. A node-ID
+        # given a new NodeInfo (its device gone to another node-ID, or another device in its place)
+        # is so unregistered again, for the next device there.
+        self.registered = False
         self.has_subscribers = False
         self.subscriber_SubjectIDs: list[Any] = []
         self.has_publishers = False

@@ -7,7 +7,9 @@ they stay scripts, which CI runs directly. Here each runs in a process of
 its own, as there, and its output is shown when it fails.
 
 Needs the server's requirements and the compiled DSDL (python
-server/startup_setup.py --recompile); skipped without them.
+server/startup_setup.py --recompile); skipped without them. The scenarios of
+the MCP adapter and the specification need mcp_server/requirements.txt too, and
+are skipped without it.
 """
 
 import subprocess
@@ -23,6 +25,8 @@ SCENARIOS = {
     "hub session, Classic CAN": ["hub_session.py"],
     "hub session, CAN FD": ["hub_session.py", "--fd"],
     "API walk of a running server": ["api_walk.py"],
+    "MCP adapter on a running server": ["mcp_walk.py"],
+    "specification and a running server": ["spec_walk.py"],
 }
 
 
@@ -33,6 +37,8 @@ def _compiled() -> bool:
 @pytest.mark.skipif(not _compiled(), reason="compiled DSDL missing: python server/startup_setup.py --recompile")
 @pytest.mark.parametrize("args", SCENARIOS.values(), ids=SCENARIOS.keys())
 def test_scenario(args):
+    if args[0] in ("mcp_walk.py", "spec_walk.py"):
+        pytest.importorskip("mcp")
     result = subprocess.run([sys.executable, str(HERE / args[0]), *args[1:]], cwd=ROOT,
                             capture_output=True, text=True, timeout=600)
     output = result.stdout + result.stderr

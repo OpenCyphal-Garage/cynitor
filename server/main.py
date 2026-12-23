@@ -138,10 +138,10 @@ class CANSession:
         # --allocator, likewise: whether Cynitor gives plug-and-play nodes
         # their node-IDs. Off unless asked for: a bus may have one allocator only.
         self.default_allocator = default_allocator
-        # --listen-only, likewise: watch the bus without sending anything.
+        # --listen-only: watch the bus without sending anything, in every session.
         self.default_listen_only = default_listen_only
         self.listen_only = False  # whether the session that runs sends nothing
-        # --no-commands, likewise: read the bus and its nodes, but change no node.
+        # --no-commands: read the bus and its nodes, but change no node, in every session.
         self.default_no_commands = default_no_commands
         self.no_commands = False  # whether the session that runs refuses writes, calls and updates
         # The interface the server was started with (--can), while the operator
@@ -234,16 +234,17 @@ class CANSession:
         this session; None means `default_allocator`.
 
         `listen_only` has the session send nothing: no node-ID, no heartbeat,
-        no requests, so no names or registers either; None means
-        `default_listen_only`.
+        no requests, so no names or registers either. With
+        `default_listen_only` every session does, whatever is asked.
 
         `no_commands` has the session change no node: it names nodes and reads
         registers, but the API refuses register writes, service calls,
-        firmware updates and test nodes on a real bus, and no allocator runs;
-        None means `default_no_commands`.
+        firmware updates and test nodes on a real bus, and no allocator runs.
+        With `default_no_commands` every session does, whatever is asked.
         """
-        listen_only = self.default_listen_only if listen_only is None else bool(listen_only)
-        no_commands = self.default_no_commands if no_commands is None else bool(no_commands)
+        # Never out of a start-up flag: the dashboard always sends both, false unless ticked.
+        listen_only = self.default_listen_only or bool(listen_only)
+        no_commands = self.default_no_commands or bool(no_commands)
         bitrate = resolve_bitrate(can_iface, self.default_bitrate if bitrate is None else bitrate)
         data_bitrate = resolve_data_bitrate(
             can_iface, self.default_data_bitrate if data_bitrate is None else data_bitrate)
@@ -842,6 +843,13 @@ async def register_nodes(scanner, registered_nodes_set: set[int],
     retry_at = {} if retry_at is None else retry_at
     loop = asyncio.get_running_loop()
     for node in scanner.nodes.values():
+        if node.node_id in registered_nodes_set and not node.registered:
+            # The node-ID has a new NodeInfo: its device moved to another node-ID, or another device
+            # took its place (ScannerNode._migrate_node_state, _refresh_info). What was registered
+            # was the old device's: the next one there is registered afresh.
+            registered_nodes_set.discard(node.node_id)
+            retry_at.pop(node.node_id, None)
+
         if node.has_disappeared and node.node_id in registered_nodes_set:
             registered_nodes_set.discard(node.node_id)
             scanner.cleanup_subscriptions(node.node_id)
@@ -877,6 +885,7 @@ async def register_nodes(scanner, registered_nodes_set: set[int],
 
         retry_at.pop(node.node_id, None)
         registered_nodes_set.add(node.node_id)
+        node.registered = True
         logger.info(
             f"Node {node.node_id} registered with publishers: {dsdl_pub_messages} "
             f"and servers: {dsdl_srv_messages}"
@@ -1170,9 +1179,12 @@ async def main(can_iface: Optional[str] = None, force_compile: bool = False, bin
     # the token. When unset, the server runs open. Strongly recommended
     # whenever --bind 0.0.0.0 is used.
     auth_token = os.environ.get("CYNITOR_AUTH_TOKEN", "").strip() or None
-    if auth_token is not None and len(auth_token) < 16:
-        logger.warning("CYNITOR_AUTH_TOKEN is %d characters long: a short token can be guessed. "
-                       "Use a long random one, such as $(openssl rand -hex 24)", len(auth_token))
+    # A second one that can only look: a request that would change something gets a 403.
+    monitor_token = os.environ.get("CYNITOR_MONITOR_TOKEN", "").strip() or None
+    for name, token in (("CYNITOR_AUTH_TOKEN", auth_token), ("CYNITOR_MONITOR_TOKEN", monitor_token)):
+        if token is not None and len(token) < 16:
+            logger.warning("%s is %d characters long: a short token can be guessed. "
+                           "Use a long random one, such as $(openssl rand -hex 24)", name, len(token))
 
     ws_server = WebSocketServer(
         session=session,
@@ -1181,6 +1193,7 @@ async def main(can_iface: Optional[str] = None, force_compile: bool = False, bin
         log_store=_log_store,
         dsdl_manager=dsdl_mgr,
         auth_token=auth_token,
+        monitor_token=monitor_token,
         # Serve the dashboard too, so deploying to a server is one binary and
         # clients need only a browser. --no-frontend turns that off for
         # API-only deployments, and a checkout without website/ is API-only
@@ -1200,6 +1213,8 @@ async def main(can_iface: Optional[str] = None, force_compile: bool = False, bin
     logger.info("=" * 60)
     logger.info("Bound to:    %s", bound_address(bind, port))
     logger.info("Auth:        %s", "token required (CYNITOR_AUTH_TOKEN set)" if auth_token else "OPEN (no token)")
+    if auth_token and monitor_token:
+        logger.info("             CYNITOR_MONITOR_TOKEN is set too: it can only look")
     logger.info("Data:        %s", data_path)
     show_token_on_terminal(auth_token)
     if not is_loopback(bind) and not auth_token:  # only with --insecure-no-auth
@@ -1489,15 +1504,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--listen-only",
         action="store_true",
-        help="Watch the bus without sending anything: no node-ID, heartbeat or requests, so node names "
-             "and registers are not read. The dashboard's Listen only box does the same for one session",
+        help="Watch the bus without sending anything, in every session: no node-ID, heartbeat or requests, "
+             "so node names and registers are not read. The dashboard's Listen only box does the same for "
+             "one session",
     )
     parser.add_argument(
         "--no-commands",
         action="store_true",
-        help="Watch the bus and read its nodes, but change none: register writes, service calls, firmware "
-             "updates and test nodes on a real bus are refused, and no allocator runs. The dashboard's "
-             "No commands box does the same for one session",
+        help="Watch the bus and read its nodes, but change none, in every session: register writes, service "
+             "calls, firmware updates and test nodes on a real bus are refused, and no allocator runs. The "
+             "dashboard's No commands box does the same for one session",
     )
     parser.add_argument(
         "--insecure-no-auth",
@@ -1590,6 +1606,11 @@ if __name__ == "__main__":
         parser.error(f"--bind {args.bind} reaches beyond this machine, and the API commands the nodes on the bus: "
                      "set CYNITOR_AUTH_TOKEN (auth-token in cynitor.toml) to require a token, or pass "
                      "--insecure-no-auth (insecure-no-auth) on a network you trust")
+    auth_token, monitor_token = (os.environ.get(name, "").strip()
+                                 for name in ("CYNITOR_AUTH_TOKEN", "CYNITOR_MONITOR_TOKEN"))
+    if monitor_token and auth_token in ("", monitor_token):
+        parser.error("CYNITOR_MONITOR_TOKEN (monitor-token in cynitor.toml) limits nothing by itself: set "
+                     "CYNITOR_AUTH_TOKEN (auth-token) as well, to another value")
     if args.can:
         # Refuse up front rather than start and fall back to selection mode:
         # the fix is on the command line, not in the dashboard.

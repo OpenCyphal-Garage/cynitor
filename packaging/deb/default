@@ -4,6 +4,8 @@
 # bus, so an open port is a real exposure.
 #
 #CYNITOR_AUTH_TOKEN=change-me-to-a-random-value
+# A second token that can only look, such as for an AI agent.
+#CYNITOR_MONITOR_TOKEN=change-me-to-another-random-value
 #CYNITOR_ARGS=--can can0 --bind 0.0.0.0
 
 CYNITOR_ARGS=--bind 127.0.0.1

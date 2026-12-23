@@ -2,6 +2,8 @@
 
 The API reference of Cynitor's server: the REST endpoints and the WebSocket stream the dashboard uses, for scripts and other clients.
 
+A part of it is a promise to other programs: what it takes to monitor a bus is specified in [spec/](spec/README.md), in OpenAPI and AsyncAPI, with a version of its own. The rest serves the dashboard and may change with any release.
+
 ## Architecture
 
 ```
@@ -100,9 +102,27 @@ Protected requests must present the token as:
 
 A wrong token waits a quarter of a second for its `401`. The server warns at start if the token is shorter than 16 characters.
 
-Unauthenticated requests get `HTTP 401 {"error": "missing or invalid token"}`. With the variable unset the server runs open — same behaviour as before this option existed. The frontend prompts the user to paste the token on the first 401 and stores it in `localStorage` under `cynitor.auth.token`.
+Unauthenticated requests get `HTTP 401 {"error": "missing or invalid token"}` with `WWW-Authenticate: Bearer`. With the variable unset the server runs open — same behaviour as before this option existed. The frontend prompts the user to paste the token on the first 401 and stores it in `localStorage` under `cynitor.auth.token`.
 
 When a terminal is attached, the server prints the token once at startup so it can be copied into the dashboard. It is written straight to stderr rather than logged: the log buffer is served through `/api/logs` and rendered in the dashboard's log panel, and a service manager captures stdout into the system journal, so logging it would scatter copies. Runs without a terminal, which is every supervised run, print nothing.
+
+#### A token that can only monitor
+
+`CYNITOR_MONITOR_TOKEN` (`monitor-token` in `cynitor.toml`) is a second token, for whoever may look but not change anything, such as an AI agent (see [mcp_server/README.md](mcp_server/README.md)). It is presented as the first one is, and opens every `GET` and the `/ws` stream. The server refuses it every other method:
+
+```http
+HTTP/1.1 403 Forbidden
+Content-Type: application/problem+json; charset=utf-8
+WWW-Authenticate: Bearer error="insufficient_scope"
+
+{"type": "about:blank", "title": "Forbidden", "status": 403,
+ "detail": "This token can only monitor: it reads, and changes nothing",
+ "error": "This token can only monitor: it reads, and changes nothing"}
+```
+
+The token limits nothing by itself, as a server without `CYNITOR_AUTH_TOKEN` lets everyone do everything: set alone, or to the same value, it is refused at start (exit 2).
+
+Reading may still send on the bus: `GET /api/registers/{node_id}` asks the node for its registers. Only `--listen-only` keeps Cynitor silent.
 
 #### Browser origin policy
 
@@ -229,6 +249,7 @@ Telemetry events (filtered per client):
     "subject_rate": 5.0,
     "message_type": "Heartbeat_1_0",
     "publisher_node_id": 42,
+    "unique_id": "d74f8b69aec418254d455fc1960a5932",
     "payload_bytes": 7,
     "attributes": [
         {"attribute": "uptime", "value": 12345, "unit": "s"},
@@ -240,6 +261,8 @@ Telemetry events (filtered per client):
 ```
 
 `rate` is this publisher's message rate on the subject, in Hz (one decimal, over the last 10 s). `subject_rate` is the subject's total over its publishers still sending: with five nodes publishing Heartbeat at 1 Hz, each event carries `rate` 1.0 and `subject_rate` 5.0. A publisher whose last message is older than three of its periods (two seconds at least) no longer counts in it, the rule by which the dashboard calls a subject silent. Both are computed when a message arrives, so a subject that stops altogether sends no new value: the dashboard tells that from the time of its last message. Events recorded before `subject_rate` existed lack it, and there `rate` was the subject total.
+
+`unique_id` is the publisher's unique-ID in hex, `null` while it is not known. `publisher_node_id` is `null` for a message sent anonymously.
 
 A service-ID mask, as `uavcan.node.port.List`'s `servers` and `clients` carry (512 bits), is the list of the service-IDs it sets: `{"attribute": "servers", "value": [430, 435]}`; a subject-ID list sent as a mask (8192 bits) likewise, as `publishers.mask`.
 
@@ -274,13 +297,15 @@ Filter acknowledgement (sent in response to a client `filter` message):
 ```json
 {
     "type": "filter_updated",
-    "subject_ids": [7509, 7510],
-    "node_ids": [1, 2],
-    "message_types": ["Heartbeat_1_0"]
+    "filter": {
+        "subject_ids": [7509, 7510],
+        "node_ids": [1, 2],
+        "message_types": ["Heartbeat_1_0"]
+    }
 }
 ```
 
-Each field echoes the active filter for the client. Empty / omitted dimensions mean "match anything in that dimension".
+`filter` echoes the active filter for the client. Empty / omitted dimensions, `null` in the echo, mean "match anything in that dimension".
 
 Pong (sent in response to a client `ping` message):
 ```json
@@ -352,7 +377,14 @@ These do not include a `type` field; the bare `error` key signals a protocol-lev
 
 ### REST API
 
-Every endpoint answers an error with a `4xx` or `5xx` status and `{"error": "<message>"}`, sometimes with more fields that say more (such as `available_interfaces`).
+Every endpoint answers an error with a `4xx` or `5xx` status and a problem as RFC 9457 defines it, of the type `application/problem+json`:
+
+```json
+{"type": "about:blank", "title": "Not Found", "status": 404,
+ "detail": "No data for subject 1620", "error": "No data for subject 1620"}
+```
+
+`title` is what the status means, `detail` what went wrong. `error` has the same text as `detail`; the errors shown below leave out the rest. Some have more fields that say more (such as `available_interfaces`), and a service call that fails has its own `status` (`"timeout"` or `"error"`) in place of the number. `GET /api/health` answers what it always does, also with a `503`.
 
 **Get server status (connection state, available interfaces, bus load):**
 ```bash
@@ -362,6 +394,7 @@ curl http://localhost:8080/api/status
 Response:
 ```json
 {
+    "protocol_version": "1.0.0",
     "status": "running",
     "can_interface": "vcan0",
     "can_bitrate": null,
@@ -386,6 +419,8 @@ Response:
     "decode_on_demand": false
 }
 ```
+
+`protocol_version` is the version of the protocol specified in [spec/](spec/README.md) that this server speaks.
 
 `decode_on_demand` is whether the server decodes only the subjects watched or recorded (see [Decode on Demand](#5-decode-on-demand)); `POST /api/decoding` switches it.
 
@@ -436,9 +471,9 @@ Response (success):
 
 `data_bitrate` (integer, 1–12000000 bit/s, optional) opens the adapter as CAN FD with that data-phase bitrate; left out, the session is Classic CAN unless the server was started with `--data-bitrate`. Only adapters whose `supports_fd` is true take it (PEAK, Kvaser, Vector, IXXAT, candleLight with CAN FD firmware, slcan), at one of their `data_bitrates` where those are given (slcan: 2000000 or 5000000); SocketCAN ignores it and runs CAN FD when the interface is set up for it. `can_fd` in the response says which it became.
 
-`listen_only` (boolean, optional) has the session send nothing on the bus: no node-ID, heartbeat, GetInfo or register reads, no allocator and no test nodes; subjects decode from their fixed IDs and the types the user set. Left out, it does only if the server was started with `--listen-only`. Meanwhile `GET /api/registers/{id}`, `POST /api/registers/{id}/set`, service calls and firmware updates answer `409` saying the session listens only. `listen_only` in the response, and in `GET /api/status`, says whether the session sends nothing. The CAN controller still acknowledges frames unless the interface itself is in listen-only mode.
+`listen_only` (boolean, optional) has the session send nothing on the bus: no node-ID, heartbeat, GetInfo or register reads, no allocator and no test nodes; subjects decode from their fixed IDs and the types the user set. If the server was started with `--listen-only`, every session does, also one asked for with `false`. Meanwhile `GET /api/registers/{id}`, `POST /api/registers/{id}/set`, service calls and firmware updates answer `409` saying the session listens only. `listen_only` in the response, and in `GET /api/status`, says whether the session sends nothing. The CAN controller still acknowledges frames unless the interface itself is in listen-only mode.
 
-`no_commands` (boolean, optional) has the session change no node: it names nodes and reads registers as usual, but `POST /api/registers/{id}/set`, service calls, firmware updates and starting a test node on a real bus (not the simulated bus) answer `409` saying the session takes no commands, and no allocator runs. Left out, it does only if the server was started with `--no-commands`. `no_commands` in the response, and in `GET /api/status`, says whether the session runs so. It is enforced by the server, so a script or another dashboard cannot get round it; to change nodes, disconnect and connect without it.
+`no_commands` (boolean, optional) has the session change no node: it names nodes and reads registers as usual, but `POST /api/registers/{id}/set`, service calls, firmware updates and starting a test node on a real bus (not the simulated bus) answer `409` saying the session takes no commands, and no allocator runs. If the server was started with `--no-commands`, every session does, also one asked for with `false`. `no_commands` in the response, and in `GET /api/status`, says whether the session runs so. It is enforced by the server: while such a session runs, no script or other dashboard can change a node. To change nodes, disconnect and connect without it; a server started with `--no-commands` has to be restarted without the flag.
 
 `allocator` (boolean, optional) has Cynitor give plug-and-play nodes their node-IDs in this session (see [Allocator Behavior](#4-allocator-behavior)); left out, it does only if the server was started with `--allocator`. Turn it on only for a bus with no allocator of its own.
 
@@ -735,6 +770,8 @@ Response:
             "unique_id": [215, 79, 139, 105, 174, 196, 24, 37, 77, 69, 95, 193, 150, 10, 89, 50],
             "unique_id_hex": "d74f8b69aec418254d455fc1960a5932",
             "uptime": 8285,
+            "health": "NOMINAL",
+            "mode": "OPERATIONAL",
             "has_disappeared": false,
             "has_responded_to_getinfo": true,
             "name": "org.dontpanic.pycyphal.examples.publisher_si",
@@ -757,6 +794,8 @@ Response:
             "unique_id": [171, 18, 205, 52, 239, 86, 120, 144, 0, 0, 0, 0, 222, 173, 190, 239],
             "unique_id_hex": "ab12cd34ef56789000000000deadbeef",
             "uptime": 1200,
+            "health": null,
+            "mode": null,
             "has_disappeared": true,
             "has_responded_to_getinfo": true,
             "name": "org.example.displaced_node",
@@ -775,6 +814,8 @@ Response:
     }
 }
 ```
+
+`health` (`"NOMINAL"`, `"ADVISORY"`, `"CAUTION"`, `"WARNING"`) and `mode` (`"OPERATIONAL"`, `"INITIALIZATION"`, `"MAINTENANCE"`, `"SOFTWARE_UPDATE"`) are those of the node's latest heartbeat, and `null` while it is offline.
 
 A node that is one of the test nodes Cynitor runs (see "Test nodes" below) carries `"test_node": "<test id>"`: matched by its unique-ID, so one stopped keeps it, or, while one runs, by its node-ID.
 
@@ -914,6 +955,8 @@ Response:
     ]
 }
 ```
+
+`request_fields` are the fields a call can set; the type's constants and padding are not among them.
 
 Returns `404` if the node is not found, `503` if CAN is not connected.
 

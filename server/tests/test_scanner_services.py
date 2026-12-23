@@ -1,4 +1,5 @@
-"""Tests for the scanner's service calls (scanner_services.py): how a request is built, and what a failure says.
+"""Tests for the scanner's service calls (scanner_services.py): how a request is described and built, and what a
+failure says.
 
 Composite fields set by name, and the response as JSON, are tested in
 test_scanner_node.py (TestServiceCallFields).
@@ -10,9 +11,10 @@ import types
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from pydsdl import CompositeType
+from pydsdl import CompositeType, read_namespace
 
 import scanner_node
+from node_info import NodeInfo
 from scanner_node import ScannerNode  # uavcan.* is stubbed in conftest.py
 
 
@@ -37,7 +39,7 @@ class Empty:
 class Request:
     point, gain, count = None, 0.0, 0   # as a DSDL object has every field, at its default
 
-    _MODEL_ = types.SimpleNamespace(attributes=[
+    _MODEL_ = types.SimpleNamespace(fields_except_padding=[
         types.SimpleNamespace(name="point", data_type=MagicMock(spec=CompositeType)),
         types.SimpleNamespace(name="gain", data_type=Primitive("saturated float16")),
         types.SimpleNamespace(name="count", data_type=Primitive("saturated uint8")),
@@ -58,8 +60,39 @@ def service():
         yield node, client
 
 
+@pytest.fixture
+def padded_request(tmp_path):
+    """A request as the compiler reads it from DSDL, with more in it than fields: constants and padding."""
+    folder = tmp_path / "ns"
+    folder.mkdir()
+    (folder / "Path.1.0.dsdl").write_text("uint8 SEPARATOR = '/'\nuint8[<=9] path\n@sealed\n")
+    (folder / "List.1.0.dsdl").write_text("uint8 FIRST = 0\nuint32 index\nvoid32\nPath.1.0 folder\n@sealed\n"
+                                          "---\n@sealed\n")
+    [service_type] = [t for t in read_namespace(str(folder), []) if t.short_name == "List"]
+    return type("Request", (), {"index": 0, "folder": None, "_MODEL_": service_type.request_type})
+
+
 async def call(node, attributes, service_id=100):
     return await node.make_service_call(42, service_id, "Svc_1_0", attributes)
+
+
+class TestSchema:
+    """The dashboard draws a call's form from it: an input for each field."""
+
+    @pytest.mark.parametrize("named_in_registers", [True, False])
+    def test_a_request_has_its_fields_and_neither_constants_nor_padding(self, padded_request, named_in_registers):
+        info = NodeInfo(node_id=42)
+        info.has_appeared, info.server_ServiceIDs = True, [435]
+        node = ScannerNode.__new__(ScannerNode)
+        node.all_nodes, node.node_service_types, node.service_metadata = {42: info}, {}, {}
+        if named_in_registers:
+            node.service_metadata[(42, 435)] = {"namespace": "uavcan.node", "service_name": "ExecuteCommand_1_3"}
+        module = types.SimpleNamespace(ExecuteCommand_1_3=types.SimpleNamespace(Request=padded_request))
+        with patch.object(scanner_node.importlib, "import_module", return_value=module):
+            [described] = node.get_service_schema(42)
+        index, folder = described["request_fields"]
+        assert (index["name"], folder["name"]) == ("index", "folder")
+        assert [f["name"] for f in folder["fields"]] == ["path"]
 
 
 class TestRequest:
@@ -79,6 +112,12 @@ class TestRequest:
         node, client = service
         await call(node, {"count": {"value": 3}, "nonsense": {"value": 1}})
         assert not hasattr(client.call.await_args.args[0], "nonsense")
+
+    async def test_a_request_with_padding_is_sent(self, service, padded_request):
+        node, client = service
+        client.dtype = types.SimpleNamespace(Request=padded_request)
+        await call(node, {"index": {"value": 3}})
+        assert client.call.await_args.args[0].index == 3
 
 
 class TestWhatAFailureSays:
