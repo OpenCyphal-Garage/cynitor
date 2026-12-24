@@ -87,9 +87,9 @@ async def write_register_noted(session, node_id: int, name: str, value: str, reg
 
 
 async def call_service_noted(session, node_id: int, service_id: int, service_type: str, attributes: dict,
-                             by: dict) -> tuple[str, int]:
+                             by: dict, timeout_s: Optional[float] = None) -> tuple[str, int]:
     """Call a service and note it: its answer, as JSON, and the milliseconds it took. asyncio.TimeoutError if
-    it gave none; ConnectionError if the node went offline meanwhile and ValueError for a request the type
+    it gave none in ``timeout_s`` (the scanner's own, unless given); ConnectionError if the node went offline meanwhile and ValueError for a request the type
     cannot take, which leave no row."""
     scanner = session.scanner
     uid = scanner._get_node_unique_id_hex(node_id) if scanner else None
@@ -104,7 +104,7 @@ async def call_service_noted(session, node_id: int, service_id: int, service_typ
         return latency_ms
 
     try:
-        response = await scanner.make_service_call(node_id, service_id, service_type, attributes)
+        response = await scanner.make_service_call(node_id, service_id, service_type, attributes, timeout_s)
     except asyncio.TimeoutError:
         await note("timeout")
         raise

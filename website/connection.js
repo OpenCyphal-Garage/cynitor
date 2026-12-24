@@ -862,9 +862,10 @@ const disconnectAll = ({ persist = true } = {}) => {
   stopThroughputTimer();
   stopPlotAnim();
   if (typeof GraphView !== 'undefined') GraphView.hide();
-  // The DSDL tab shows the server's types: with no server it says so, as
-  // when opened disconnected, and connectDashboard brings them back.
+  // The DSDL and Sequences tabs show what the server has: with no server they say
+  // so, as when opened disconnected, and connectDashboard brings it back.
   if (state.activeView === 'dsdl') DsdlView.init();
+  if (state.activeView === 'sequences') initSequencesView();
   disconnectWs();
   updateDashboardConnectButton();
   updateCanConnectButton();
@@ -965,8 +966,8 @@ const stopStatusPolling = () => {
   }
 };
 
-// A device that is on another node-ID now, as after a restart, stays the one selected, and the one that
-// a sequence takes steps from. `before`: the nodes listed last.
+// A device that is on another node-ID now, as after a restart, stays the one selected, the one picked to run
+// sequences on, and the one that a sequence takes steps from. `before`: the nodes listed last.
 const followMovedDevices = (before, nodes) => {
   const nodeIdNow = (nodeId) => {
     const uid = before?.[nodeId]?.unique_id_hex;
@@ -975,6 +976,7 @@ const followMovedDevices = (before, nodes) => {
   };
   const selected = nodeIdNow(state.selectedNodeId);
   if (selected !== state.selectedNodeId) setSelectedNode(selected);
+  state.sequenceNodeId = nodeIdNow(state.sequenceNodeId);
   const adding = state.sequenceAdding;
   if (adding && nodeIdNow(adding.nodeId) !== adding.nodeId) {
     adding.nodeId = nodeIdNow(adding.nodeId);
@@ -1137,6 +1139,7 @@ const openDashboard = async () => {
   renderSelectedNodeContent();
   if (state.activeView === 'dsdl') DsdlView.init();
   if (state.activeView === 'debug') DebugView.init();
+  if (state.activeView === 'sequences') initSequencesView();
   fetchRecordings();
   fetchRawLogs();  // a raw log already running lights the Record tab's dot
   saveSettings();

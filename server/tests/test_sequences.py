@@ -1,4 +1,5 @@
-"""Tests for saved sequences (sequences.py): what a sequence may hold, where it is kept, and a run on a node.
+"""Tests for saved sequences: what one may hold and where it is kept (sequences.py), and a run on a node
+(sequence_runner.py).
 
 The run is driven against a fake node, its registers and commands, as it sees them through the scanner;
 the scanner's own register checks are tested in test_scanner_registers.py, and a run on the real stack in
@@ -13,11 +14,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-import sequences
+import sequence_runner
 from node_info import NodeInfo
 from scanner_registers import RegisterNotApplied
-from sequences import (MAX_SEQUENCES, MAX_STEPS, SequenceRunner, SequenceStore, UnknownSequence,
-                       _back_from_restart, normalize_definition)
+from sequence_runner import SequenceRunner, _back_from_restart
+from sequences import MAX_SEQUENCES, MAX_STEPS, SequenceStore, UnknownSequence, normalize_definition
+from telemetry_manager import TelemetryManager
 
 UID = "ab" * 16
 RESTART, STORE = 65535, 65530
@@ -28,6 +30,10 @@ def online(node_id: int) -> NodeInfo:
     node = NodeInfo(node_id=node_id)
     node.has_appeared = node.registered = True
     node._last_seen_mono = time.monotonic()
+    node.server_ServiceIDs = [430, 435]
+    node.has_published_port_list = True
+    node.port_list = SimpleNamespace(subscribers=SimpleNamespace(total=None))
+    node.subscriber_SubjectIDs = [1310]
     return node
 
 
@@ -42,8 +48,15 @@ class Device:
                                             "serial": ("natural32", "7", False)})
         self.statuses = dict(statuses or {})
         self.restarts, self.moves_to = restarts, moves_to
+        self.timeouts: list = []      # the time each call was given
         self.sent: list[tuple] = []   # (what, node-ID, ...) of each write and call, in order
-        self.session = SimpleNamespace(scanner=self, registered_nodes={42}, event_logger=None)
+        self.watched: list = []       # what decoding on demand was told to decode, in order
+        self.telemetry = TelemetryManager(self)
+        self.session = SimpleNamespace(
+            scanner=self, registered_nodes={42}, event_logger=None, telemetry=self.telemetry,
+            on_demand=SimpleNamespace(set_watched=lambda _, subject_ids: self.watched.append(subject_ids)))
+        self.subject_types = {1300: "uavcan.primitive.scalar.Real32_1_0"}
+        self.ALWAYS_DECODED = frozenset({7509})
         self.all_nodes = {42: online(42)}
         self._prev_uptime = {42: 1000}
         self.located = {UID: 42}
@@ -59,7 +72,8 @@ class Device:
     async def read_register(self, node_id, name):
         kind, value, writable = self.registers.get(name, ("empty", "N/A", False))
         return {"register_name": name, "value": value, "type": kind,
-                "access": "read-write" if writable else "read-only", "held": value}
+                "access": "read-write" if writable else "read-only",
+                "held": value if kind in ("string", "empty") else json.loads(value)}
 
     def check_register_write(self, node_id, name, held_type, mutable, reg_type, value):
         if held_type == "empty":
@@ -80,7 +94,7 @@ class Device:
 
     @staticmethod
     def _holds(reg_type, written, read_back):
-        return written == read_back
+        return written == str(read_back)
 
     @staticmethod
     def _build_request(client, service_type, attributes):
@@ -92,7 +106,8 @@ class Device:
         self.registers[name] = (reg_type, value, True)
         return int(value) if value.isdigit() else value
 
-    async def make_service_call(self, node_id, service_id, service_type, attributes):
+    async def make_service_call(self, node_id, service_id, service_type, attributes, timeout_s=None):
+        self.timeouts.append(timeout_s)
         command = attributes["command"]["value"]
         self.sent.append(("call", node_id, command))
         status = self.statuses.get(command, 0)
@@ -105,11 +120,35 @@ class Device:
         if self.moves_to is None:
             self._prev_uptime[node_id] = 0
             self.all_nodes[node_id]._last_seen_mono = time.monotonic()
+            asyncio.get_running_loop().call_later(0.3, self._registered_again, node_id)
             return
         self.all_nodes[node_id] = NodeInfo(node_id=node_id)  # its state went with it (_migrate_node_state)
         self.all_nodes[self.moves_to] = online(self.moves_to)
         self.located[UID] = self.moves_to
         self.session.registered_nodes.add(self.moves_to)
+
+
+    def _registered_again(self, node_id):
+        """As main.register_nodes does with a node marked as not registered."""
+        self.reread = not self.all_nodes[node_id].registered
+        self.all_nodes[node_id].registered = True
+
+    def publish(self, value, subject_id=1300, node_id=42, **more):
+        """A message as the telemetry gives it out."""
+        event = {"subject_id": subject_id, "publisher_node_id": node_id, "timestamp_unix": time.time(),
+                 "attributes": [{"attribute": "value", "value": value}], **more}
+        for queue in self.telemetry.subscribers:
+            queue.put_nowait(event)
+
+    async def publish_every(self, period_s, values, **more):
+        for value in values:
+            await asyncio.sleep(period_s)
+            self.publish(value, **more)
+
+    def list_ports(self, *subscribed, at=None):
+        """A port list heard ``at`` (now, unless given), naming the subjects the node subscribes to."""
+        self.all_nodes[42].subscriber_SubjectIDs = list(subscribed)
+        self.telemetry.latest_by_node[42][7510] = {"timestamp_unix": at or time.time()}
 
 
 async def run_on(device, steps, node_id=42, name="Setup"):
@@ -119,15 +158,34 @@ async def run_on(device, steps, node_id=42, name="Setup"):
     return runner.view()
 
 
-def write(register="gain", value="5", reg_type="natural16"):
-    return {"do": "write", "register": register, "type": reg_type, "value": value}
+def write(register="gain", value="5", reg_type="natural16", **more):
+    return {"do": "write", "register": register, "type": reg_type, "value": value, **more}
 
 
 def call(command, **more):
     return {"do": "call", "service_id": 435, "type": COMMAND, "attributes": {"command": {"value": command}}, **more}
 
 
+def read(register="gain", **more):
+    return {"do": "read", "register": register, **more}
+
+
+def publishes(**more):
+    return {"do": "publishes", "subject_id": 1300, **more}
+
+
 class TestDefinition:
+    def test_the_checks_are_kept_as_given(self):
+        steps = [read(min=1, max=5.5, timeout_s=3), read(required=True), {"do": "restart", "timeout_s": 60},
+                 {"do": "wait", "seconds": 0.5}, publishes(field="value", min=9, max=11, min_hz=5, timeout_s=2),
+                 {"do": "publishes", "port": "speed", "field": "value", "expect": [1, 2]},
+                 {"do": "subscribes", "port": "setpoint"}]
+        assert normalize_definition({"name": "x", "steps": steps})["steps"] == steps
+        assert normalize_definition({"name": "x", "steps": [read(required=False)]})["steps"] == [read()]
+
+    def test_a_new_sequence_has_no_steps_yet(self):
+        assert normalize_definition({"name": "x", "steps": []}) == {"name": "x", "steps": []}
+
     def test_a_sequence_is_kept_as_given_its_numbers_as_text(self):
         assert normalize_definition({"name": " ESC setup ", "id": "ignored", "steps": [
             {"do": "write", "register": "uavcan.sub.setpoint.id", "type": "natural16", "value": 1500},
@@ -154,9 +212,9 @@ class TestDefinition:
         ([], "A sequence is an object"),
         ({"name": " ", "steps": [{"do": "restart"}]}, "name: 1 to 64 characters"),
         ({"name": "x" * 65, "steps": [{"do": "restart"}]}, "name: 1 to 64 characters"),
-        ({"name": "x", "steps": []}, f"steps: a list of 1 to {MAX_STEPS}"),
-        ({"name": "x", "steps": [{"do": "restart"}] * (MAX_STEPS + 1)}, f"steps: a list of 1 to {MAX_STEPS}"),
-        ({"name": "x", "steps": [{"do": "wrte"}]}, r"steps\[0\].do: write, read, call or restart"),
+        ({"name": "x"}, f"steps: a list of up to {MAX_STEPS}"),
+        ({"name": "x", "steps": [{"do": "restart"}] * (MAX_STEPS + 1)}, f"steps: a list of up to {MAX_STEPS}"),
+        ({"name": "x", "steps": [{"do": "wrte"}]}, r"steps\[0\].do: write, read, call, restart, wait, publishes or subscribes"),
         ({"name": "x", "steps": ["restart"]}, r"steps\[0\].do"),
         ({"name": "x", "steps": [{"do": "write", "register": "gain", "type": "natural16"}]},
          r"steps\[0\]: a write step needs value"),
@@ -173,6 +231,25 @@ class TestDefinition:
         ({"name": "x", "steps": [{**call(STORE), "attributes": {"command": STORE}}]},
          r"steps\[0\].attributes: the request's fields"),
         ({"name": "x", "steps": [call(STORE, expect=[0])]}, r"steps\[0\].expect"),
+        ({"name": "x", "steps": [call(STORE, expect={"x": float("nan")})]}, "NaN and infinity are not JSON"),
+        ({"name": "x", "steps": [{"do": ["write"]}]}, r"steps\[0\].do"),
+        ({"name": "x", "steps": [write(required="yes")]}, r"steps\[0\].required: true or false"),
+        ({"name": "x", "steps": [read(expect="5", min=1)]}, r"steps\[0\]: expect, or min and max, not both"),
+        ({"name": "x", "steps": [read(min=5, max=1)]}, r"steps\[0\].min: more than max"),
+        ({"name": "x", "steps": [read(min="1")]}, r"steps\[0\].min: a number"),
+        ({"name": "x", "steps": [read(max=float("inf"))]}, r"steps\[0\].max: a number"),
+        ({"name": "x", "steps": [read(timeout_s=601)]}, r"steps\[0\].timeout_s: a number, 0 to 600"),
+        ({"name": "x", "steps": [{"do": "restart", "timeout_s": 0}]}, r"steps\[0\].timeout_s: a number, 0.1 to 600"),
+        ({"name": "x", "steps": [{"do": "wait"}]}, r"steps\[0\]: a wait step needs seconds"),
+        ({"name": "x", "steps": [{"do": "wait", "seconds": -1}]}, r"steps\[0\].seconds: a number, 0 to 600"),
+        ({"name": "x", "steps": [{"do": "wait", "seconds": 1, "required": True}]}, r"a wait step has no required"),
+        ({"name": "x", "steps": [{"do": "publishes"}]}, r"steps\[0\]: a publishes step needs subject_id, or port"),
+        ({"name": "x", "steps": [publishes(port="speed")]}, r"needs subject_id, or port"),
+        ({"name": "x", "steps": [{"do": "publishes", "subject_id": 8192}]}, r"steps\[0\].subject_id: 0 to 8191"),
+        ({"name": "x", "steps": [{"do": "subscribes", "port": ""}]}, r"steps\[0\].port: the name in"),
+        ({"name": "x", "steps": [publishes(field="value")]}, r"steps\[0\]: field goes with what it must be"),
+        ({"name": "x", "steps": [publishes(min=1)]}, r"steps\[0\]: field goes with what it must be"),
+        ({"name": "x", "steps": [publishes(min_hz=-1)]}, r"steps\[0\].min_hz: a number, 0 or more"),
     ])
     def test_what_is_wrong_is_named(self, definition, error):
         with pytest.raises(ValueError, match=error):
@@ -228,12 +305,14 @@ class TestRun:
         assert device.sent == [("write", 42, "gain", "5"), ("call", 42, STORE), ("call", 42, RESTART)]
 
     @pytest.mark.parametrize("step, problem", [
-        (write("gian"), "Node 42 has no register 'gian'"),
+        (write("gian", required=True), "Node 42 has no register 'gian'"),
         (write("serial", "8", "natural32"), "Register 'serial' is read-only"),
         (write("label", "5"), "Type mismatch: expected 'string', got 'natural16'"),
-        ({"do": "read", "register": "gian"}, "Node 42 has no register 'gian'"),
+        (read("gian", required=True), "Node 42 has no register 'gian'"),
+        (read("label", min=1), "Register 'label' is of type string: min and max are for numbers"),
+        ({"do": "publishes", "port": "speed", "required": True}, "Node 42 has no register 'uavcan.pub.speed.id'"),
         ({"do": "read", "register": "gain", "expect": "five"}, "Invalid value 'five' for type 'natural16'"),
-        ({"do": "call", "service_id": 400, "type": "my.Service_1_0"}, "Node 42 serves no service 400"),
+        ({"do": "call", "service_id": 400, "type": "my.Service_1_0", "required": True}, "Node 42 serves no service 400"),
         ({"do": "call", "service_id": 435, "type": "uavcan.node.GetInfo_1_0"},
          f"Service 435 of node 42 is {COMMAND}, not uavcan.node.GetInfo_1_0"),
         ({**call(STORE), "attributes": {"comand": {"value": STORE}}}, f"{COMMAND} has no request field comand"),
@@ -243,20 +322,20 @@ class TestRun:
         device = Device()
         run = await run_on(device, [write(), step])
         assert device.sent == []
-        assert [s["status"] for s in run["steps"]] == ["skipped", "failed"] and run["steps"][1]["detail"] == problem
+        assert [s["status"] for s in run["steps"]] == ["not_run", "failed"] and run["steps"][1]["detail"] == problem
         assert run["state"] == "failed" and run["error"] == f"Step 2: {problem}. Nothing was sent"
 
     async def test_a_node_that_cannot_be_restarted_is_said_before_anything_is_sent(self):
         device = Device()
-        device.service_clients.clear()
-        run = await run_on(device, [write(), {"do": "restart"}])
+        device.all_nodes[42].server_ServiceIDs = [430]
+        run = await run_on(device, [write(), {"do": "restart", "required": True}])
         assert device.sent == [] and run["steps"][1]["detail"] == (
             "Node 42 serves no uavcan.node.ExecuteCommand: it cannot be restarted")
 
     async def test_the_first_step_that_fails_ends_the_run(self):
         device = Device(statuses={STORE: 3})
         run = await run_on(device, [write(), call(STORE), write("gain", "6")])
-        assert [s["status"] for s in run["steps"]] == ["ok", "failed", "skipped"]
+        assert [s["status"] for s in run["steps"]] == ["ok", "failed", "not_run"]
         assert run["error"] == "Step 2: answered status 3, not status 0"
         assert device.sent == [("write", 42, "gain", "5"), ("call", 42, STORE)]
 
@@ -283,11 +362,10 @@ class TestRun:
         assert (await run_on(device, [{"do": "restart"}]))["state"] == "done"
 
     async def test_a_node_that_does_not_count_its_uptime_is_restarted_too(self, monkeypatch):
-        monkeypatch.setattr(sequences, "SETTLE_TIMEOUT_S", 0.2)
-        monkeypatch.setattr(sequences, "RESTART_TIMEOUT_S", 0.2)
+        monkeypatch.setattr(sequence_runner, "SETTLE_TIMEOUT_S", 0.2)
         device = Device()
         device._prev_uptime[42] = 0
-        await run_on(device, [{"do": "restart"}])
+        await run_on(device, [{"do": "restart", "timeout_s": 0.2}])
         assert device.sent == [("call", 42, RESTART)]
 
     async def test_a_restart_left_unanswered_is_waited_out(self):
@@ -300,11 +378,10 @@ class TestRun:
         device.make_service_call = gone_before_answering
         assert (await run_on(device, [{"do": "restart"}]))["state"] == "done"
 
-    async def test_a_node_that_does_not_come_back_fails_in_time(self, monkeypatch):
-        monkeypatch.setattr(sequences, "RESTART_TIMEOUT_S", 0.3)
-        run = await run_on(Device(restarts=False), [{"do": "restart"}, write()])
-        assert [s["status"] for s in run["steps"]] == ["failed", "skipped"]
-        assert run["steps"][0]["detail"] == "Node 42 was not back, its registers read, within 0 s"
+    async def test_a_node_that_does_not_come_back_fails_in_time(self):
+        run = await run_on(Device(restarts=False), [{"do": "restart", "timeout_s": 0.3}, write()])
+        assert [s["status"] for s in run["steps"]] == ["failed", "not_run"]
+        assert run["steps"][0]["detail"] == "Node 42 was not back, its registers read, within 0.3 s"
 
     async def test_a_device_back_on_another_node_id_is_followed_there(self):
         device = Device(moves_to=43)
@@ -321,7 +398,7 @@ class TestRun:
         await asyncio.sleep(0.1)  # waiting for the node to come back
         run = await runner.stop()
         assert run["state"] == "stopped" and run["error"] == "Stopped"
-        assert [s["status"] for s in run["steps"]] == ["stopped", "skipped"]
+        assert [s["status"] for s in run["steps"]] == ["stopped", "not_run"]
         assert device.sent == [("call", 42, RESTART)] and not runner.running
 
     async def test_a_run_stopped_before_its_first_step_ends_too(self):
@@ -331,7 +408,7 @@ class TestRun:
         runner.start(device.session, 42, normalize_definition({"name": "x", "steps": [write()]}), None)
         run = await runner.stop("CAN was disconnected")
         assert (run["state"], run["error"]) == ("stopped", "CAN was disconnected") and run["ended_unix"]
-        assert [s["status"] for s in run["steps"]] == ["skipped"] and device.sent == []
+        assert [s["status"] for s in run["steps"]] == ["not_run"] and device.sent == []
 
     async def test_one_run_at_a_time(self):
         device = Device(restarts=False)
@@ -366,6 +443,175 @@ class TestRun:
         assert [(node_id, kind, detail["status"], detail["client"], detail["sequence"])
                 for node_id, kind, detail in rows] == [
             (42, "register_write", "ok", "10.0.0.5", "ESC setup"), (42, "service_call", "ok", "10.0.0.5", "ESC setup")]
+
+
+class TestSkipping:
+    """A step that names what the node does not have is skipped, so that one sequence serves nodes that differ."""
+
+    async def test_what_the_node_has_not_is_skipped_and_the_rest_runs(self):
+        device = Device()
+        run = await run_on(device, [write("gian"), write(), read("gian"), {"do": "subscribes", "port": "setpoint"},
+                                    {"do": "call", "service_id": 400, "type": "my.Service_1_0"}])
+        assert run["state"] == "done" and run["error"] is None
+        assert [s["status"] for s in run["steps"]] == ["skipped", "ok", "skipped", "skipped", "skipped"]
+        assert [s["detail"] for s in run["steps"]] == [
+            "Node 42 has no register 'gian'", "holds 5", "Node 42 has no register 'gian'",
+            "Node 42 has no register 'uavcan.sub.setpoint.id'", "Node 42 serves no service 400"]
+        assert device.sent == [("write", 42, "gain", "5")]
+
+    async def test_a_node_that_has_nothing_of_it_is_sent_nothing(self):
+        # Not restarted either, which any node could be.
+        device = Device()
+        run = await run_on(device, [write("gian"), {"do": "wait", "seconds": 0}, {"do": "restart"}])
+        assert run["state"] == "failed" and device.sent == []
+        assert run["error"] == "Node 42 has none of what the steps name. Nothing was sent"
+        assert [s["status"] for s in run["steps"]] == ["skipped", "not_run", "not_run"]
+
+    async def test_a_register_that_does_not_answer_is_no_missing_one(self):
+        device = Device()
+        device.read_register = AsyncMock(return_value=None)
+        run = await run_on(device, [read()])
+        assert run["error"] == "Step 1: Node 42 did not answer a read of register 'gain'. Nothing was sent"
+
+    async def test_check_says_what_a_run_would_do_and_sends_nothing(self):
+        device, runner = Device(), SequenceRunner()
+
+        async def check(*steps):
+            return await runner.check(device.session, 42, normalize_definition({"name": "x", "steps": list(steps)}))
+        found = await check(write(), write("gian"))
+        assert [s["status"] for s in found["steps"]] == ["pending", "skipped"] and found["error"] is None
+        found = await check(write("serial", "8", "natural32"))
+        assert found["error"] == "Step 1: Register 'serial' is read-only. Nothing was sent"
+        assert device.sent == [] and runner.view() is None and (found["node_id"], found["unique_id"]) == (42, UID)
+
+
+class TestChecks:
+    """Ranges, and the time a check has to come true."""
+
+    @pytest.mark.parametrize("held, limits, detail", [
+        ("5", {"min": 5, "max": 5}, None),
+        ("5", {"min": 6}, "holds 5, not 6 or more"),
+        ("5", {"max": 4.5}, "holds 5, not 4.5 or less"),
+        ("5", {"min": 1, "max": 4}, "holds 5, not 1 to 4"),
+        ("[1, 9]", {"min": 1, "max": 9}, None),
+        ("[1, 9]", {"min": 2}, "holds [1, 9], not 2 or more"),
+        ("0.10000000149011612", {"max": 0.1}, None),  # 0.1, as a real32 holds it
+    ])
+    async def test_a_register_in_a_range(self, held, limits, detail):
+        device = Device(registers={"gain": ("real32", held, True)})
+        step = (await run_on(device, [read(**limits)]))["steps"][0]
+        assert (step["status"], step["detail"]) == (("failed", detail) if detail else ("ok", f"holds {held}"))
+
+    async def test_a_check_waits_for_its_value(self, monkeypatch):
+        monkeypatch.setattr(sequence_runner, "RETRY_S", 0.02)
+        device = Device()
+        asyncio.get_running_loop().call_later(0.1, device.registers.update, {"gain": ("natural16", "9", True)})
+        assert (await run_on(device, [read(expect="9", timeout_s=2)]))["state"] == "done"
+        run = await run_on(device, [read(min=10, timeout_s=0.1)])
+        assert run["steps"][0]["detail"] == "holds 9, not 10 or more, after 0.1 s"
+
+    async def test_a_call_and_a_restart_get_the_time_they_are_given(self):
+        device = Device()
+        await run_on(device, [call(STORE, timeout_s=20), call(STORE), {"do": "restart", "timeout_s": 3}])
+        assert device.timeouts == [20, 5.0, 3]
+        device.make_service_call = AsyncMock(side_effect=asyncio.TimeoutError)
+        assert (await run_on(device, [call(STORE, timeout_s=20)]))["steps"][0]["detail"] == "No answer in 20 s"
+
+    async def test_a_wait_waits(self):
+        started = time.monotonic()
+        run = await run_on(Device(), [{"do": "wait", "seconds": 0.2}])
+        assert time.monotonic() - started >= 0.2 and run["steps"][0]["detail"] == "waited 0.2 s"
+
+    async def test_a_node_back_at_once_has_its_registers_read_again(self):
+        # Its ports may be others now, and it was never missed.
+        device = Device()
+        assert (await run_on(device, [{"do": "restart"}]))["state"] == "done" and device.reread
+
+
+class TestSubjects:
+    """What the node publishes, and what it says it subscribes to."""
+
+    async def run(self, device, step, *values, period_s=0.03, **more):
+        publishing = asyncio.create_task(device.publish_every(period_s, values, **more))
+        run = await run_on(device, [step])
+        publishing.cancel()
+        assert not device.telemetry.subscribers and device.watched[-1:] in ([], [None])  # let go of again
+        return run["steps"][0]
+
+    async def test_a_message_is_enough_where_nothing_is_asked_of_it(self):
+        device = Device()
+        step = await self.run(device, publishes(), 5.0)
+        assert step["status"] == "ok" and step["detail"].startswith("subject 1300: heard after ")
+        assert device.watched == [{1300}, None]
+
+    async def test_a_field_comes_into_its_range(self):
+        step = await self.run(Device(), publishes(field="value", min=9, max=11), 1.0, 5.0, 10.0, 50.0)
+        assert (step["status"], step["result"]) == ("ok", {"subject_id": 1300, "value": 10.0})
+        assert step["detail"] == "subject 1300: value 10"
+
+    @pytest.mark.parametrize("wanted, values, detail", [
+        ({"field": "value", "min": 9, "max": 11}, [1.0, 2.5], "value 2.5, not 9 to 11, on subject 1300 in 0.2 s"),
+        ({"field": "value", "min": 9}, [None], "value null, not 9 or more, on subject 1300 in 0.2 s"),  # NaN
+        ({"field": "value", "expect": "on"}, ["off"], 'value "off", not "on", on subject 1300 in 0.2 s'),
+        ({"field": "speed", "min": 9}, [1.0],
+         "No field speed in the messages, which have value, on subject 1300 in 0.2 s"),
+        ({}, [], "Node 42 published nothing on subject 1300 in 0.2 s"),
+        ({"min_hz": 1}, [1.0], "Only one message came: too few to tell the rate"),
+        ({"min_hz": 1000}, [1.0] * 5, None),
+    ])
+    async def test_what_is_wrong_is_said(self, wanted, values, detail):
+        step = await self.run(Device(), publishes(timeout_s=0.2, **wanted), *values)
+        assert step["status"] == "failed"
+        assert step["detail"] == detail if detail else step["detail"].endswith(" Hz, not 1000 or more Hz")
+
+    @pytest.mark.parametrize("field, expect, value", [
+        ("value", 0.1, 0.10000000149011612), ("value", [1, 2], [1.0, 2.0]), ("value[1]", 2, [1, 2]),
+        ("value", True, True), ("value", "NOMINAL", "NOMINAL")])
+    async def test_a_field_holds_what_is_expected(self, field, expect, value):
+        assert (await self.run(Device(), publishes(field=field, expect=expect), value))["status"] == "ok"
+
+    async def test_a_rate_is_measured_over_the_time_the_step_has(self):
+        step = await self.run(Device(), publishes(min_hz=10, max_hz=60, timeout_s=0.5), *[1.0] * 50)
+        assert step["status"] == "ok" and 10 <= step["result"]["rate_hz"] <= 60
+
+    async def test_a_publisher_that_stopped_has_no_rate(self, monkeypatch):
+        monkeypatch.setattr(sequence_runner, "QUIET_S", 0.1)
+        step = await self.run(Device(), publishes(min_hz=1, timeout_s=0.6), *[1.0] * 4)
+        assert step["detail"].startswith("The messages stopped after ")
+
+    async def test_another_nodes_messages_do_not_count(self):
+        step = await self.run(Device(), publishes(timeout_s=0.2), 1.0, 2.0, node_id=43)
+        assert step["detail"] == "Node 42 published nothing on subject 1300 in 0.2 s"
+
+    async def test_a_port_is_looked_up_on_the_node(self):
+        device = Device(registers={"uavcan.pub.speed.id": ("natural16", "1300", True),
+                                   "uavcan.pub.unset.id": ("natural16", "65535", True)})
+        assert (await self.run(device, {"do": "publishes", "port": "speed"}, 5.0))["result"] == {"subject_id": 1300}
+        step = await self.run(device, {"do": "publishes", "port": "unset"})
+        assert step["detail"] == "Port unset is not in use: 'uavcan.pub.unset.id' holds 65535"
+
+    async def test_a_subject_of_unknown_type_is_said_at_once(self):
+        step = await self.run(Device(), {"do": "publishes", "subject_id": 1700})
+        assert step["detail"] == "Cynitor does not know the type of subject 1700: set it in the Subjects view"
+
+    async def test_a_subscription_the_node_lists(self):
+        device = Device()
+        device.list_ports(1310)
+        step = (await run_on(device, [{"do": "subscribes", "subject_id": 1310}]))["steps"][0]
+        assert (step["status"], step["detail"], step["result"]) == ("ok", "lists subject 1310", 1310)
+        step = (await run_on(device, [{"do": "subscribes", "subject_id": 1311, "timeout_s": 0.1}]))["steps"][0]
+        assert step["detail"] == "Node 42 does not list subject 1311 among its subscriptions, after 0.1 s"
+        device.all_nodes[42].port_list.subscribers.total = object()  # every subject
+        assert (await run_on(device, [{"do": "subscribes", "subject_id": 1311}]))["state"] == "done"
+
+    async def test_a_list_from_before_the_last_write_does_not_count(self, monkeypatch):
+        monkeypatch.setattr(sequence_runner, "RETRY_S", 0.02)
+        device = Device()
+        device.list_ports(1310, at=time.time() - 5)
+        steps = [write(), {"do": "subscribes", "subject_id": 1310, "timeout_s": 0.1}]
+        assert (await run_on(device, steps))["steps"][1]["detail"] == "Node 42 has not listed its ports, after 0.1 s"
+        asyncio.get_running_loop().call_later(0.05, device.list_ports, 1310)
+        assert (await run_on(device, [write(), {**steps[1], "timeout_s": 2}]))["state"] == "done"
 
 
 class TestBackFromRestart:

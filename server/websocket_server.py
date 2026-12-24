@@ -328,6 +328,7 @@ class WebSocketServer(CanApi, RawLogsApi, TestNodesApi, SequencesApi, FirmwareAp
         self.app.router.add_get('/api/sequences', self._get_sequences)
         self.app.router.add_post('/api/sequences', self._add_sequence)
         self.app.router.add_post('/api/sequences/run', self._run_sequence)
+        self.app.router.add_post('/api/sequences/check', self._check_sequence)
         self.app.router.add_post('/api/sequences/stop', self._stop_sequence)
         self.app.router.add_put('/api/sequences/{seq_id}', self._replace_sequence)
         self.app.router.add_delete('/api/sequences/{seq_id}', self._delete_sequence)

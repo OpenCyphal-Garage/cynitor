@@ -177,6 +177,10 @@ def walk(data_dir: Path, bus: str) -> None:
             {"do": "read", "register": description, "expect": ""}]})
         check(code == 201 and server.request("GET", "/api/sequences")[1]["sequences"] == [saved]
               and (data_dir / "sequences.json").exists(), f"a sequence is saved: {code}")
+        code, found = server.request("POST", "/api/sequences/check", {"node_id": node_id, **saved, "steps": [
+            *saved["steps"], {"do": "read", "register": "not.on.this.node"}]})
+        check(code == 200 and found["error"] is None and [s["status"] for s in found["steps"]]
+              == ["pending"] * 4 + ["skipped"], f"a check says which steps the node has nothing for: {code}")
         code, run = server.request("POST", "/api/sequences/run",
                                    {"node_id": node_id, "unique_id": node["unique_id_hex"], **saved})
         check(code == 202 and run.get("state") == "checking",

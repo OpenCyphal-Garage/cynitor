@@ -42,6 +42,7 @@ server_modules = [
     "demo_devices",
     "testnodes",
     "sequences",
+    "sequence_runner",
     "data_dir",
     "startup_setup",
     "log_store",

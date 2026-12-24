@@ -1188,7 +1188,8 @@ class TestSequences:
 
     @pytest.fixture
     def sequences(self, session, tmp_path):
-        from sequences import SequenceRunner, SequenceStore
+        from sequence_runner import SequenceRunner
+        from sequences import SequenceStore
         session.sequences = SequenceStore(tmp_path / "sequences.json")
         session.sequence_runner = SequenceRunner()
         session.listen_only = session.no_commands = False
@@ -1198,7 +1199,9 @@ class TestSequences:
     async def test_kept_changed_and_deleted(self, client, sequences):
         resp = await client.get("/api/sequences")
         assert await resp.json() == {"sequences": [], "run": None,
-                                     "limits": {"sequences": 50, "steps": 100, "restart_timeout_s": 30.0}}
+                                     "limits": {
+            "sequences": 50, "steps": 100, "timeout_s": 600.0, "default_timeouts_s": {
+                "read": 0.0, "call": 5.0, "restart": 30.0, "publishes": 5.0, "subscribes": 15.0}}}
         resp = await client.post("/api/sequences", json={"name": "Setup", "steps": self.STEPS})
         assert resp.status == 201
         seq_id = (await resp.json())["id"]
@@ -1214,10 +1217,11 @@ class TestSequences:
         assert (await client.put("/api/sequences/nope", json={"name": "x", "steps": self.STEPS})).status == 404
         assert (await client.delete("/api/sequences/nope")).status == 404
 
-    async def run(self, client, session, steps=None, **body):
-        session.sequence_runner = MagicMock(start=MagicMock(return_value={"state": "checking"}))
-        return await client.post("/api/sequences/run",
-                                 json={"node_id": 42, "name": "Setup", "steps": steps or self.STEPS, **body})
+    async def run(self, client, session, steps=None, what="run", **body):
+        session.sequence_runner = MagicMock(start=MagicMock(return_value={"state": "checking"}),
+                                            check=AsyncMock(return_value={"error": None}))
+        return await client.post(f"/api/sequences/{what}",
+                                 json={"node_id": 42, "name": "Setup", "steps": self.STEPS if steps is None else steps, **body})
 
     @pytest.mark.asyncio
     async def test_a_run_carries_its_steps_and_who_asked(self, client, sequences):
@@ -1234,6 +1238,7 @@ class TestSequences:
         ({"node_id": True}, 400, "node_id: 0 to 127"),
         ({"unique_id": 5}, 400, "unique_id"),
         ({"steps": [{"do": "reboot"}]}, 400, "steps[0].do"),
+        ({"steps": []}, 400, "steps: none to run"),
     ])
     async def test_a_run_that_is_not_one_is_refused(self, client, sequences, body, status, error):
         sequences.is_running = True
@@ -1249,6 +1254,7 @@ class TestSequences:
         sequences.no_commands = True
         resp = await self.run(client, sequences)
         assert resp.status == 409 and "takes no commands" in (await resp.json())["error"]
+        assert (await self.run(client, sequences, what="check")).status == 409
         # Reads change nothing: they run in a session that takes no commands.
         assert (await self.run(client, sequences, steps=self.READS)).status == 202
         sequences.listen_only = True  # but not in one that sends nothing
@@ -1257,6 +1263,19 @@ class TestSequences:
         sequences.scanner.offline = {}  # a raw log plays
         resp = await self.run(client, sequences)
         assert resp.status == 409 and "raw log" in (await resp.json())["error"]
+
+    @pytest.mark.asyncio
+    async def test_a_check_carries_what_a_run_does(self, client, sequences):
+        sequences.is_running = True
+        sequences.scanner = MagicMock(offline=None)
+        resp = await self.run(client, sequences, what="check", unique_id="ab" * 16)
+        assert resp.status == 200 and await resp.json() == {"error": None}
+        assert sequences.sequence_runner.check.await_args.args[1:] == (
+            42, {"name": "Setup", "steps": self.STEPS}, "ab" * 16)
+        sequences.sequence_runner.start.assert_not_called()
+        sequences.sequence_runner.check.side_effect = RuntimeError("Node 42 is offline")
+        resp = await client.post("/api/sequences/check", json={"node_id": 42, "name": "x", "steps": self.STEPS})
+        assert resp.status == 409 and (await resp.json())["error"] == "Node 42 is offline"
 
     @pytest.mark.asyncio
     async def test_the_runners_refusals(self, client, sequences):

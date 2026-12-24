@@ -1451,14 +1451,15 @@ A change of `health`, `mode` or `vendor_status` a running node takes as it runs;
 
 ### Sequences
 
-Steps run on a node in a row (register writes and reads, service calls, restarts), saved so that setting a node up (commissioning it) goes the same way each time (`server/sequences.py`). They are kept in the data folder (`sequences.json`) and run one at a time, on one node.
+Steps run on a node in a row, saved so that setting a node up (commissioning it) and checking it goes the same way each time (`server/sequences.py`, `server/sequence_runner.py`). They are kept in the data folder (`sequences.json`) and run one at a time, on any one node.
 
 ```http
 GET    /api/sequences                    → { sequences: [sequence], run, limits }
 POST   /api/sequences          definition  → 201 sequence  (400 not a valid definition, 409 at the limit of 50)
 PUT    /api/sequences/{id}     definition  → sequence      (400, 404)
 DELETE /api/sequences/{id}                 → { deleted }   (404)
-POST   /api/sequences/run { node_id, unique_id?, name, steps } → 202 run   (400, 404 no such node seen, 409 see below, 503 not connected)
+POST   /api/sequences/check { node_id, unique_id?, name, steps } → { node_id, unique_id, error, steps }   (as run)
+POST   /api/sequences/run   { node_id, unique_id?, name, steps } → 202 run   (400, 404 no such node seen, 409 see below, 503 not connected)
 POST   /api/sequences/stop                 → run, or null if none has run
 ```
 
@@ -1467,26 +1468,38 @@ A definition:
 ```json
 {"name": "ESC setup", "steps": [
   {"do": "write", "register": "uavcan.sub.setpoint.id", "type": "natural16", "value": "1500"},
-  {"do": "read", "register": "uavcan.sub.setpoint.id", "expect": "1500"},
+  {"do": "write", "register": "motor.current_limit", "type": "real32", "value": "5", "required": true},
   {"do": "call", "service_id": 435, "type": "uavcan.node.ExecuteCommand_1_3",
    "attributes": {"command": {"value": 65530}}},
-  {"do": "restart"}]}
+  {"do": "restart", "timeout_s": 60},
+  {"do": "read", "register": "motor.temperature", "min": 0, "max": 60, "timeout_s": 5},
+  {"do": "publishes", "port": "feedback", "field": "voltage", "min": 9, "max": 13, "min_hz": 50, "timeout_s": 3},
+  {"do": "subscribes", "port": "setpoint"}]}
 ```
 
-`name` is 1 to 64 characters, and there are 1 to 100 `steps`, each one of:
+`name` is 1 to 64 characters, and there are up to 100 `steps` (a run needs one at least), each one of:
 
 - `write`: a `register`, its `type` (`natural16`, `real32`, `string`, …) and the `value` as typed in the Registers tab (`"1500"`, `"0.5"`, `"1, 2, 3"`; a number is taken as text). It is written as `POST /api/registers/{id}/set` writes, and fails if the node keeps its own value.
-- `read`: a `register`. With `expect`, the step fails unless the register holds that value, compared in the register's precision; with `type`, unless it is of that type, checked as a write's is.
-- `call`: a `service_id`, the `type` the node serves it as (its `full_type` in `GET /api/services/{node_id}`), `attributes` as `POST /api/services/{node_id}/{service_id}/call` takes them, and `expect`: fields the answer must have, with those values. For `uavcan.node.ExecuteCommand` it is `{"status": 0}` unless given, as a node answers a command it refuses too; for other services, none.
-- `restart`: `uavcan.node.ExecuteCommand` `COMMAND_RESTART`, then up to 30 s of waiting until the node is back and its registers are read again. A node that has run for less than two seconds first runs on until it has, as its uptime would not show a restart so soon. A node that comes back on another node-ID (as one whose `uavcan.node.id` was written does) is followed there by its unique-ID, and the steps after it go to that node-ID.
+- `read`: a `register`. With `expect`, the step fails unless the register holds that value, compared in the register's precision; with `min`, `max` or both instead (numbers), unless it is in that range, every element of an array included; with `type`, unless it is of that type, checked as a write's is. `timeout_s` (0 unless given: one try) has the register read again until it fits or the time is up.
+- `call`: a `service_id`, the `type` the node serves it as (its `full_type` in `GET /api/services/{node_id}`), `attributes` as `POST /api/services/{node_id}/{service_id}/call` takes them, and `expect`: fields the answer must have, with those values. For `uavcan.node.ExecuteCommand` it is `{"status": 0}` unless given, as a node answers a command it refuses too; for other services, none. The node has `timeout_s` (5) to answer.
+- `restart`: `uavcan.node.ExecuteCommand` `COMMAND_RESTART`, then up to `timeout_s` (30) of waiting until the node is back and its registers are read again. A node that has run for less than two seconds first runs on until it has, as its uptime would not show a restart so soon. A node that comes back on another node-ID (as one whose `uavcan.node.id` was written does) is followed there by its unique-ID, and the steps after it go to that node-ID.
+- `wait`: `seconds`, up to 600.
+- `publishes`: that the node publishes on a subject, given as `subject_id`, or as `port`: the name in its register `uavcan.pub.<port>.id`, so that the step fits nodes that use different subject-IDs. Only messages from this node that come after the step began count, and one is enough. With `field` (a message field as the stream names it: `kelvin`, `velocity.x`, or `velocity[0]` for an element of a list) and `expect` (a JSON value), or `min`, `max` or both, the step waits for a message whose field fits. With `min_hz`, `max_hz` or both, it listens for the whole of `timeout_s` and the rate over that time must be in the range, which takes two messages at least. `timeout_s` is 5 unless given. It fails for a subject whose type Cynitor does not know. With `decode_on_demand`, the subject is decoded while the step listens.
+- `subscribes`: that the node lists the subject (`subject_id`, or `port`: its register `uavcan.sub.<port>.id`) among those it subscribes to, in a `uavcan.node.port.List` sent since the run last changed or restarted it. `timeout_s` is 15 unless given, as a node sends that list every 10 s at least. This is what the node says of itself: it does not prove that it uses the messages.
 
-A 400 says which field is wrong, as `steps[2].service_id: 0 to 511`. A sequence, as listed, is its definition with its `id`.
+`timeout_s` is up to 600. A 400 says which field is wrong, as `steps[2].service_id: 0 to 511`. A sequence, as listed, is its definition with its `id`.
 
-A run is sent the steps themselves, not a saved sequence's `id`, so what was shown is what runs. `unique_id` (hex, `unique_id_hex` in `GET /api/nodes`) makes sure the node-ID still holds the device meant. Before the first step is sent, every step is checked against the node, and nothing is sent if one fails: a register it does not have, one that is read-only or of another type, a value that does not fit it, a service it does not serve or serves as another type, a request field the service has none of, a restart of a node with no `ExecuteCommand`. Then the steps are sent one at a time; the first that fails ends the run, and the rest are not sent. Nothing is undone. Each write and call is in the node's history as the API's are, with the sequence's name in `sequence`.
+**What a node does not have is skipped.** Before anything is sent, every step is looked up on the node. One that names a register or a service the node does not have, a port with no such register, or a restart of a node with no `ExecuteCommand`, is skipped, and the rest run, so one sequence serves nodes that differ. With `"required": true` in the step (any but `wait`), the run fails instead. It also fails, with nothing sent, if the node has nothing of what the steps name, or if a step could not be sent as it is: a register that is read-only, of another type or does not answer, a value that does not fit it, a service served as another type, a request field it has none of. A subject given as `subject_id` is never skipped: if nothing comes, the step fails.
 
-A `run` is `{ name, node_id, unique_id, client, state, error, started_unix, ended_unix, steps }`. `state` is `checking`, `running`, `done`, `failed` or `stopped`; `error` says why it failed or stopped (`Step 2: Node 42 has no register 'gian'. Nothing was sent`); `node_id` is the node-ID the device is on, which a restart can change. Each step is as sent, with a `status` (`pending`, `running`, `ok`, `failed`, `skipped` or `stopped`), a `detail` (`holds 1500`, `answered status 0`, `back after 1.2 s`) and a `result`: the value a register holds, a call's answer, or the node-ID a restarted node is back on. `run` in `GET /api/sequences` is the latest, kept until the next starts: poll it while it runs. `limits` gives `sequences` (50), `steps` (100) and `restart_timeout_s` (30).
+Then the steps go one at a time; the first that fails ends the run, and the rest do not run. Nothing is undone. Each write and call is in the node's history as the API's are, with the sequence's name in `sequence`.
 
-Starting a run is refused with 409 while another runs, when the node is offline or its registers are not read yet, when another device is on the node-ID than `unique_id` names, while a raw log plays, and in a session that listens only or takes no commands; in the latter, one whose steps are all `read` runs. `POST /api/sequences/stop` ends the run: the step it was at may have been sent, the rest are not. A disconnect ends it too, with the `error` `CAN was disconnected`.
+`POST /api/sequences/check` takes what a run takes and only looks the steps up: it sends the node nothing but register reads. Its `steps` have the `status` `pending` (would run), `skipped` or `failed`, with the reason in `detail`, and `error` says why the run would fail, else null.
+
+A run is sent the steps themselves, not a saved sequence's `id`, so what was shown is what runs. `unique_id` (hex, `unique_id_hex` in `GET /api/nodes`) makes sure the node-ID still holds the device meant.
+
+A `run` is `{ name, node_id, unique_id, client, state, error, started_unix, ended_unix, steps }`. `state` is `checking`, `running`, `done`, `failed` or `stopped`; `error` says why it failed or stopped (`Step 2: Register 'serial' is read-only. Nothing was sent`); `node_id` is the node-ID the device is on, which a restart can change. Each step is as sent, with a `status` (`pending`, `running`, `ok`, `failed`, `skipped`, `stopped`, or `not_run` if the run ended before it), a `detail` (`holds 1500`, `answered status 0`, `back after 2.1 s`, `subject 1620: kelvin 292.9, 9.73 Hz`) and a `result`: the value a register holds, a call's answer, the node-ID a restarted node is back on, `{subject_id, value, rate_hz}` of what is published (the last two where checked), or the subject-ID subscribed to. `run` in `GET /api/sequences` is the latest, kept until the next starts: poll it while it runs. `limits` gives `sequences` (50), `steps` (100), `timeout_s` (600) and `default_timeouts_s`, by the kind of step.
+
+Starting a run, or a check, is refused with 409 while another runs, when the node is offline or its registers are not read yet, when another device is on the node-ID than `unique_id` names, while a raw log plays, and in a session that listens only or takes no commands; in the latter, one whose steps are all `read`, `wait`, `publishes` or `subscribes` runs. `POST /api/sequences/stop` ends the run: the step it was at may have been sent, the rest are not. A disconnect ends it too, with the `error` `CAN was disconnected`.
 
 ### Firmware updates
 

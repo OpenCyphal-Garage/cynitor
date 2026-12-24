@@ -887,6 +887,7 @@ const switchView = (view) => {
   const recordEl = el('recordContainer');
   const debugEl = el('debugContainer');
   const testNodesEl = el('testNodesContainer');
+  const sequencesEl = el('sequencesContainer');
   const detailHandle = el('detailResizeHandle');
   const detailPanel = el('detailPanel');
 
@@ -917,6 +918,8 @@ const switchView = (view) => {
     DebugView.hide();
   } else if (prevView === 'testnodes') {
     TestNodesView.hide();
+  } else if (prevView === 'sequences') {
+    hideSequencesView();
   }
 
   // Hide all content panes
@@ -930,6 +933,7 @@ const switchView = (view) => {
   recordEl.classList.add('hidden');
   debugEl.classList.add('hidden');
   testNodesEl.classList.add('hidden');
+  sequencesEl.classList.add('hidden');
 
   // Activate target view
   if (view === 'subjects') {
@@ -990,6 +994,11 @@ const switchView = (view) => {
     detailPanel.classList.add('hidden');
     testNodesEl.classList.remove('hidden');
     TestNodesView.init();
+  } else if (view === 'sequences') {
+    detailHandle.classList.add('hidden');
+    detailPanel.classList.add('hidden');
+    sequencesEl.classList.remove('hidden');
+    initSequencesView();
   } else {
     state.selectedPlotSubject = state._nodesPlotSubject ?? null;
     stopPlotAnim();

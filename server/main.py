@@ -41,7 +41,8 @@ from firmware import FIRMWARE_DIR, FirmwareServer, begin_update, firmware_path
 from log_store import InMemoryLogStore, APILogHandler, TokenRedactingFilter
 from raw_log import (END_OF_LOG, LogPlayer, SocketcanTap, log_has_fd_frames,
                      log_path, read_sidecar)
-from sequences import SequenceRunner, SequenceStore
+from sequence_runner import SequenceRunner
+from sequences import SequenceStore
 from session_errors import SessionBusy
 from session_rawlog import RawLogging
 from session_subjects import UserSubjectTypes

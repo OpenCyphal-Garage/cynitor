@@ -17,7 +17,7 @@ The current UI is network-centric: it emphasizes topology, live traffic, and sel
 - `services-panel.js` – service interaction UI, schema fetch, persistent history
 - `registers-panel.js` – register read/write UI with type validation
 - `history-panel.js` – node lifecycle history timeline with time-range filtering
-- `sequences-panel.js` – saved sequences: steps added by doing them, edited in place, run on the node and followed
+- `sequences-view.js` – Sequences tab: saved sequences, their steps added in a form or by doing them, run on the node picked and followed
 - `subjects-panel.js` – subject browser with inline service expansion
 - `graph-view.js` – D3 force-directed network topology with drag-to-pin
 - `dsdl-editor.js` – DSDL custom-type editor: new, edit and new-version form with live preview and compile-state lock
@@ -86,13 +86,13 @@ Open in browser:
   - **Compare** — independent graphs for side-by-side multi-series comparison with derived series, thresholds, markers, and freehand drawing
   - **DSDL** — searchable tree of loaded DSDL types with bus-activity badges, field-level search, dependency navigation, and a custom-type editor, whose types live in the data folder (`dsdl/custom`)
   - **Record** — capture filtered events into per-recording SQLite stores with `max_length` / `max_events` caps, quick-save the last N seconds, edit limits on live recordings, duplicate, and CSV/JSONL export; a card says which CAN bus its recording came from, with its bitrates
+  - **Sequences** — steps saved to run on the node picked, in a row: write or check a register, call a service, restart, wait, check what the node publishes or subscribes to. A step is added or changed in a form, which suggests the node's registers, ports, services and message fields; or Add by doing opens the Nodes tab, where each write, call and restart that succeeds on the node becomes a step until Done. Steps are moved or removed, and a check is added for each register written. Run looks the steps up on the node and asks first, naming the device and marking the steps it will skip, those for what the node does not have; the run then marks each step as it goes, and Stop ends it. A device that comes back from a restart on another node-ID stays the one picked
   - **Test nodes** — Cyphal nodes of your own on the bus: a name, health, mode, and publishers of any compiled type, each value a constant or a waveform
   - **Debug** — the bus's health and transport diagnostics, and a raw CAN frame monitor (Trace, By ID)
 - Detail panel (below nodes table, nodes view):
-  - Tabbed view: Publishers, Subscribers, Servers, Clients, Registers, Sequences, History (with count badges)
+  - Tabbed view: Publishers, Subscribers, Servers, Clients, Registers, History (with count badges)
   - Subject cards: each subject displayed as an individual card with subject ID, message type, rate, live dot indicator, and key-value metrics. A publisher's card shows its own rate, a subscriber's the subject's over all publishers; once messages stop, the card says `silent` and keeps the last values
   - Servers tab: expandable service cards with request forms, response display, and persistent call history fetched from backend
-  - Sequences tab: register writes, checks, service calls and restarts saved to run on the node in a row. New sequence names one; then each write, call and restart that succeeds on the node is added as a step until Done. A step's value is changed in place, steps are moved or removed, and a check is added for each register written. Run asks first, listing the steps and naming the device; the run then marks each step as it goes, and Stop ends it. A device that comes back from a restart on another node-ID stays the one selected, its run in view
   - History tab: node lifecycle events (health/mode changes, service calls) with time-range filtering
   - Real-time D3 line plot: click a subject card to plot its numeric attributes over time. Its controls (pause, time window, Fill Rate, line width, points, grid) are the Subjects tab's plot's, and the two share their settings. A publisher's card plots that node's own messages; elsewhere (Subscribers tab, Subjects view) a subject several nodes publish plots one series per publisher (`value · n20`). A numeric array plots one series per element (`velocity[0]`, …, up to 16). At most 8 series show at first; the legend shows the others
   - Plot legend: three-zone pills with color picker, line style cycling, visibility toggle, and remove

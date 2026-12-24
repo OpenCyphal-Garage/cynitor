@@ -262,7 +262,7 @@ const renderSelectedNodeContent = () => {
     if (!isOffline) startPlotAnim();
   };
 
-  if (!['servers', 'clients', 'registers', 'sequences', 'history'].includes(state.selectedDetailTab)) {
+  if (!['servers', 'clients', 'registers', 'history'].includes(state.selectedDetailTab)) {
     delete content.dataset.svcTab;
   }
 
@@ -302,16 +302,6 @@ const renderSelectedNodeContent = () => {
       content.dataset.svcTab = 'registers';
       content.dataset.svcNodeId = String(state.selectedNodeId);
       renderRegistersTab();
-    }
-    return;
-  }
-
-  if (state.selectedDetailTab === 'sequences') {
-    stopPlotAnim();
-    if (content.dataset.svcTab !== 'sequences' || content.dataset.svcNodeId !== String(state.selectedNodeId)) {
-      content.dataset.svcTab = 'sequences';
-      content.dataset.svcNodeId = String(state.selectedNodeId);
-      renderSequencesTab();
     }
     return;
   }

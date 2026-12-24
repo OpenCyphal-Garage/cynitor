@@ -469,15 +469,23 @@ async def run() -> None:
             {"do": "write", "register": description, "type": "string", "value": "commissioned"},
             {"do": "read", "register": description, "expect": "commissioned"},
             {"do": "restart"}, {"do": "restart"},
-            {"do": "read", "register": description, "expect": ""}]})
+            {"do": "read", "register": description, "expect": ""},
+            {"do": "write", "register": "not.on.this.node", "type": "natural16", "value": "1"},
+            {"do": "read", "register": "uavcan.pub.temperature.id", "min": 1000, "max": 2000},
+            {"do": "publishes", "port": "temperature", "field": "kelvin", "min": 200, "max": 400,
+             "min_hz": 5, "max_hz": 15, "timeout_s": 3},
+            {"do": "publishes", "port": "status"},
+            {"do": "wait", "seconds": 0.1}]})
         since = time.time()
         check(await wait_for(lambda: DEVICE_NODE_ID in session.registered_nodes
                              and session.scanner.all_nodes[DEVICE_NODE_ID].registered), "its registers are read")
         session.sequence_runner.start(session, DEVICE_NODE_ID, sequence, "integration")
-        await wait_for(lambda: not session.sequence_runner.running)
+        await wait_for(lambda: not session.sequence_runner.running, timeout=60)
         run = session.sequence_runner.view()
-        check(run["state"] == "done" and [step["status"] for step in run["steps"]] == ["ok"] * 5,
-              f"a sequence sets its description, checks it, restarts it twice and reads it again: {run['error']}")
+        check(run["state"] == "done" and [step["status"] for step in run["steps"]]
+              == ["ok"] * 5 + ["skipped"] + ["ok"] * 4,
+              f"a sequence sets its description, checks it, restarts it twice and reads it again, skips a register it "
+              f"does not have, and checks what it publishes: {run['error'] or run['steps'][7]['detail']}")
         noted = await session.event_logger.get_node_history(DEVICE_NODE_ID, since_unix=since,
                                                             event_types=["register_write", "service_call"])
         check(sorted((row["event_type"], row["detail"]["sequence"]) for row in noted)
