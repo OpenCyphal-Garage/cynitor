@@ -44,6 +44,7 @@ class _SequencesServer:
     def __init__(self, *sequences):
         self.sequences = [{"id": f"s{i}", "name": name, "steps": steps} for i, (name, steps) in enumerate(sequences, 1)]
         self.run = None
+        self.nodes = SEQUENCES_NODES
         self.requests = []    # (method, path, JSON body) of /api/sequences*
         self.failures = {}    # (method, path) -> (status, error) it answers instead
         self.description = "motor-left"
@@ -53,7 +54,7 @@ class _SequencesServer:
             status, error = self.failures[(method, path)]
             return {"error": error}, status
         if path == "/api/nodes":
-            return SEQUENCES_NODES, 200
+            return self.nodes, 200
         if path == f"/api/registers/{NODE}":
             return {"registers": [{"register_name": DESCRIPTION, "type": "string", "access": "read-write",
                                    "value": self.description}]}, 200
@@ -303,6 +304,31 @@ async def _(page):
     assert (stopped, stopped_marks) == ("Stopped", ["■", "–"]), f"Stopped: {stopped}, {stopped_marks}"
     assert failed == 'Step 1: holds "motor-left", not "x"' and failed_marks == ["✕", "–"], \
         f"Failed: {failed}, {failed_marks}"
+
+
+@test("Sequences: a node that comes back from a restart on another node-ID stays selected, its run in view, and the one steps are added from")
+async def _(page):
+    server = _SequencesServer(("Commission", [_write("x"), RESTART]))
+    await sequences_open(page, server)
+    try:
+        await _card(page, "Commission").locator("[data-action='add']").click()
+        await _card(page, "Commission").locator("[data-action='run']").click()
+        await answer_dialog(page)
+        await page.locator("#selectedNodeContent .seq-run [data-action='stop']").wait_for(timeout=3000)
+        server.nodes = {"node_count": 1, "nodes": {
+            "61": _graph_node(61, "org.example.sensor", [7509], [], uid_byte=0x50, servers=[435])}}
+        server.run["node_id"] = 61
+        server.move(["ok", "ok"], "done", details=['holds "x"', "back after 0.4 s, on node 61"])
+        await page.evaluate("getAllNodes()")
+        await _wait_text(page, ".seq-run-state", "done in 2.0 s")
+        selected = await page.evaluate("state.selectedNodeId")
+        run_on = await page.inner_text("#selectedNodeContent .seq-run-node")
+        button = await _card(page, "Commission").locator("[data-action='run']").inner_text()
+        strip = await page.inner_text("#sequenceAddingText")
+    finally:
+        await sequences_close(page, server)
+    assert (selected, run_on, button.lower()) == (61, "on node 61", "run on node 61"), f"Then: {selected}, {run_on}, {button}"
+    assert "succeeds on node 61" in strip, f"The strip says: {strip}"
 
 
 @test("Sequences: Run is off, the toolbar saying why, with CAN down, a session that listens only or takes no commands, or the node offline")

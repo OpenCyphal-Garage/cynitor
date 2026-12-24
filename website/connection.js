@@ -965,12 +965,31 @@ const stopStatusPolling = () => {
   }
 };
 
+// A device that is on another node-ID now, as after a restart, stays the one selected, and the one that
+// a sequence takes steps from. `before`: the nodes listed last.
+const followMovedDevices = (before, nodes) => {
+  const nodeIdNow = (nodeId) => {
+    const uid = before?.[nodeId]?.unique_id_hex;
+    if (!uid || nodes?.[nodeId]?.unique_id_hex === uid) return nodeId;
+    return Object.values(nodes || {}).find((node) => node.unique_id_hex === uid && !node._ghost)?.node_id ?? nodeId;
+  };
+  const selected = nodeIdNow(state.selectedNodeId);
+  if (selected !== state.selectedNodeId) setSelectedNode(selected);
+  const adding = state.sequenceAdding;
+  if (adding && nodeIdNow(adding.nodeId) !== adding.nodeId) {
+    adding.nodeId = nodeIdNow(adding.nodeId);
+    renderSequenceAdding();
+  }
+};
+
 const getAllNodes = async () => {
   try {
     const data = await requestJson('/api/nodes');
+    const before = state.latestNodesPayload?.nodes;
     state.latestNodesPayload = data;
     upgradeStableKeys();
     pruneNodeCache();
+    followMovedDevices(before, data.nodes);
     const selectedStillExists = state.selectedNodeId !== null && data.nodes && data.nodes[String(state.selectedNodeId)];
     if (!selectedStillExists) {
       state.selectedNodeId = null;
