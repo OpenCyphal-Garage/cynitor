@@ -33,6 +33,7 @@ TelemetryManager (pub-sub router)
 ✅ **CAN Health Monitoring** - Detects CAN bus faults (BUS-OFF, interface disappearance on SocketCAN; a failing or unplugged adapter otherwise) and auto-disconnects; errors on a bus still in use (ERROR-WARNING, ERROR-PASSIVE, error counters growing) are shown and logged once instead
 ✅ **Bus Load Monitoring** - Real-time CAN bus utilization via `canbusload` subprocess on SocketCAN, or counted from the forwarded frames for other adapters (Classic CAN and CAN FD alike), streamed to clients via WebSocket  
 ✅ **Register Access** - Read and write Cyphal node registers via REST API  
+✅ **Sequences** - Register writes and reads, service calls and restarts, saved and run on a node in a row, every step checked against the node before the first is sent  
 ✅ **Offline Node Detection** - Tracks node disappearance with `last_seen` timestamps and stale state handling  
 ✅ **Node History** - Lifecycle event tracking (health changes, mode changes, service calls) with 30-day retention  
 ✅ **Service Call History** - Persistent service call log with response bodies, queryable by service ID  
@@ -1095,7 +1096,7 @@ Response:
 }
 ```
 
-Event types: `first_seen`, `reappeared`, `disappeared`, `restart_suspected` (the uptime dropped, then counted on), `health_change`, `mode_change`, `port_change`, `service_call`, `register_write` (Cynitor wrote a register: `name`, `value` as sent, `status` `ok` with `read_back`, `not_applied` or `timeout`), `firmware_update` (Cynitor told the node to update from `file`), `got_node_id`, `lost_node_id`, `node_id_migration`, `node_id_conflict` (heartbeats on this node-ID alternate between two uptimes: two nodes share it; or, with `"own_node_id": true` in its detail, another node uses Cynitor's own node-ID, which `/api/status`'s `last_error` then says too; reported at most once a minute) and `type_conflict` (the node publishes a subject with another type than the one it is decoded as, which an earlier publisher advertised). A `service_call`, `register_write` or `firmware_update` carries `client`, the address of the dashboard or script that asked for it.
+Event types: `first_seen`, `reappeared`, `disappeared`, `restart_suspected` (the uptime dropped, then counted on), `health_change`, `mode_change`, `port_change`, `service_call`, `register_write` (Cynitor wrote a register: `name`, `value` as sent, `status` `ok` with `read_back`, `not_applied` or `timeout`), `firmware_update` (Cynitor told the node to update from `file`), `got_node_id`, `lost_node_id`, `node_id_migration`, `node_id_conflict` (heartbeats on this node-ID alternate between two uptimes: two nodes share it; or, with `"own_node_id": true` in its detail, another node uses Cynitor's own node-ID, which `/api/status`'s `last_error` then says too; reported at most once a minute) and `type_conflict` (the node publishes a subject with another type than the one it is decoded as, which an earlier publisher advertised). A `service_call`, `register_write` or `firmware_update` carries `client`, the address of the dashboard or script that asked for it; one a sequence sent carries `sequence` too, the sequence's name.
 
 Returns `400` for invalid node_id or limit, `503` if the event logger is not available.
 
@@ -1217,7 +1218,18 @@ DELETE /api/recordings/{rec_id}[?purge=true] → { deleted, purged }
 
 A POST without `end_unix` starts a live recording; `end_unix` stays `null` until stopped (manually or by hitting a limit). Stats use `now()` for the upper bound.
 
-A recording row contains: `id`, `name`, `start_unix`, `end_unix`, `filter`, `notes`, `created_at`, `max_length_seconds`, `max_events`, `stop_on_limit`, `auto_stopped`, `event_count`, `events_source`, plus computed `subjects`, `duration_seconds`.
+A recording row contains: `id`, `name`, `start_unix`, `end_unix`, `filter`, `notes`, `created_at`, `max_length_seconds`, `max_events`, `stop_on_limit`, `auto_stopped`, `event_count`, `events_source`, `buses`, plus computed `subjects`, `duration_seconds`.
+
+`buses` says which CAN bus the events come from, so that recordings made over different adapters can be told apart:
+
+```json
+"buses": [
+  { "interface": "gs_usb:0", "bitrate": 500000, "data_bitrate": 2000000, "fd": true,
+    "cynitor_version": "1.6.0", "since_unix": 1764690000.0 }
+]
+```
+
+There is one, unless CAN was connected to another bus, or Cynitor was updated, while the recording ran: the events from a bus's `since_unix` on, up to the next one's, come from it. `interface` is spelled as in `/api/status`. The rates are in bit/s: those Cynitor opened the adapter at, on SocketCAN those the kernel has set, for a raw log being played those it was logged at; `null` where they are not known (a `vcan`), and `data_bitrate` on Classic CAN too. `buses` is empty while a recording waits for CAN, and in recordings an older Cynitor made. Quick save lists the buses connected in the time it covers, as far back as this run of the server knows: what it holds from before the first one's `since_unix` comes from a bus that is not known. The JSONL export's header has them, the CSV export does not.
 
 #### Limits and auto-stop
 
@@ -1437,6 +1449,58 @@ A node, as listed, is its definition with its `id`, the `unique_id` it gives in 
 
 A change of `health`, `mode` or `vendor_status` a running node takes as it runs; any other change restarts it. Starting one is refused with 409 while CAN is not connected, when another test node runs on its node-ID, when a node on the bus has it (Cynitor's own included), or when it would take all of them over `total_rate_hz`. One with no `node_id` is not refused for a node-ID: it takes the one it was given last time while that is free, so that it stays the same node from run to run, else the first free from 100 up, then from 1; never one a node on the bus has (Cynitor's own included), or that another test node is set to or was given. Only with none free is it refused. On a real bus, as opposed to a simulated one, it is also refused, with `{"error", "confirm": "real_bus"}`, until it is asked for again with `{"confirm_real_bus": true}`: its messages reach every node on the bus, and may move real things.
 
+### Sequences
+
+Steps run on a node in a row, saved so that setting a node up (commissioning it) and checking it goes the same way each time (`server/sequences.py`, `server/sequence_runner.py`). They are kept in the data folder (`sequences.json`) and run one at a time, on any one node.
+
+```http
+GET    /api/sequences                    → { sequences: [sequence], run, limits }
+POST   /api/sequences          definition  → 201 sequence  (400 not a valid definition, 409 at the limit of 50)
+PUT    /api/sequences/{id}     definition  → sequence      (400, 404)
+DELETE /api/sequences/{id}                 → { deleted }   (404)
+POST   /api/sequences/check { node_id, unique_id?, name, steps } → { node_id, unique_id, error, steps }   (as run)
+POST   /api/sequences/run   { node_id, unique_id?, name, steps } → 202 run   (400, 404 no such node seen, 409 see below, 503 not connected)
+POST   /api/sequences/stop                 → run, or null if none has run
+```
+
+A definition:
+
+```json
+{"name": "ESC setup", "steps": [
+  {"do": "write", "register": "uavcan.sub.setpoint.id", "type": "natural16", "value": "1500"},
+  {"do": "write", "register": "motor.current_limit", "type": "real32", "value": "5", "required": true},
+  {"do": "call", "service_id": 435, "type": "uavcan.node.ExecuteCommand_1_3",
+   "attributes": {"command": {"value": 65530}}},
+  {"do": "restart", "timeout_s": 60},
+  {"do": "read", "register": "motor.temperature", "min": 0, "max": 60, "timeout_s": 5},
+  {"do": "publishes", "port": "feedback", "field": "voltage", "min": 9, "max": 13, "min_hz": 50, "timeout_s": 3},
+  {"do": "subscribes", "port": "setpoint"}]}
+```
+
+`name` is 1 to 64 characters, and there are up to 100 `steps` (a run needs one at least), each one of:
+
+- `write`: a `register`, its `type` (`natural16`, `real32`, `string`, …) and the `value` as typed in the Registers tab (`"1500"`, `"0.5"`, `"1, 2, 3"`; a number is taken as text). It is written as `POST /api/registers/{id}/set` writes, and fails if the node keeps its own value.
+- `read`: a `register`. With `expect`, the step fails unless the register holds that value, compared in the register's precision; with `min`, `max` or both instead (numbers), unless it is in that range, every element of an array included; with `type`, unless it is of that type, checked as a write's is. `timeout_s` (0 unless given: one try) has the register read again until it fits or the time is up.
+- `call`: a `service_id`, the `type` the node serves it as (its `full_type` in `GET /api/services/{node_id}`), `attributes` as `POST /api/services/{node_id}/{service_id}/call` takes them, and `expect`: fields the answer must have, with those values. For `uavcan.node.ExecuteCommand` it is `{"status": 0}` unless given, as a node answers a command it refuses too; for other services, none. The node has `timeout_s` (5) to answer.
+- `restart`: `uavcan.node.ExecuteCommand` `COMMAND_RESTART`, then up to `timeout_s` (30) of waiting until the node is back and its registers are read again. A node that has run for less than two seconds first runs on until it has, as its uptime would not show a restart so soon. A node that comes back on another node-ID (as one whose `uavcan.node.id` was written does) is followed there by its unique-ID, and the steps after it go to that node-ID.
+- `wait`: `seconds`, up to 600.
+- `publishes`: that the node publishes on a subject, given as `subject_id`, or as `port`: the name in its register `uavcan.pub.<port>.id`, so that the step fits nodes that use different subject-IDs. Only messages from this node that come after the step began count, and one is enough. With `field` (a message field as the stream names it: `kelvin`, `velocity.x`, or `velocity[0]` for an element of a list) and `expect` (a JSON value), or `min`, `max` or both, the step waits for a message whose field fits. With `min_hz`, `max_hz` or both, it listens for the whole of `timeout_s` and the rate over that time must be in the range, which takes two messages at least. `timeout_s` is 5 unless given. It fails for a subject whose type Cynitor does not know. With `decode_on_demand`, the subject is decoded while the step listens.
+- `subscribes`: that the node lists the subject (`subject_id`, or `port`: its register `uavcan.sub.<port>.id`) among those it subscribes to, in a `uavcan.node.port.List` sent since the run last changed or restarted it. `timeout_s` is 15 unless given, as a node sends that list every 10 s at least. This is what the node says of itself: it does not prove that it uses the messages.
+
+`timeout_s` is up to 600. A 400 says which field is wrong, as `steps[2].service_id: 0 to 511`. A sequence, as listed, is its definition with its `id`.
+
+**What a node does not have is skipped.** Before anything is sent, every step is looked up on the node. One that names a register or a service the node does not have, a port with no such register, or a restart of a node with no `ExecuteCommand`, is skipped, and the rest run, so one sequence serves nodes that differ. With `"required": true` in the step (any but `wait`), the run fails instead. It also fails, with nothing sent, if the node has nothing of what the steps name, or if a step could not be sent as it is: a register that is read-only, of another type or does not answer, a value that does not fit it, a service served as another type, a request field it has none of. A subject given as `subject_id` is never skipped: if nothing comes, the step fails.
+
+Then the steps go one at a time; the first that fails ends the run, and the rest do not run. Nothing is undone. Each write and call is in the node's history as the API's are, with the sequence's name in `sequence`.
+
+`POST /api/sequences/check` takes what a run takes and only looks the steps up: it sends the node nothing but register reads. Its `steps` have the `status` `pending` (would run), `skipped` or `failed`, with the reason in `detail`, and `error` says why the run would fail, else null. A node that does not answer for a register it does not have, where Cyphal wants an empty value, is asked for the list of its registers.
+
+A run is sent the steps themselves, not a saved sequence's `id`, so what was shown is what runs. `unique_id` (hex, `unique_id_hex` in `GET /api/nodes`) makes sure the node-ID still holds the device meant.
+
+A `run` is `{ name, node_id, unique_id, client, state, error, started_unix, ended_unix, steps }`. `state` is `checking`, `running`, `done`, `failed` or `stopped`; `error` says why it failed or stopped (`Step 2: Register 'serial' is read-only. Nothing was sent`); `node_id` is the node-ID the device is on, which a restart can change. Each step is as sent, with a `status` (`pending`, `running`, `ok`, `failed`, `skipped`, `stopped`, or `not_run` if the run ended before it), a `detail` (`holds 1500`, `answered status 0`, `back after 2.1 s`, `subject 1620: kelvin 292.9, 9.73 Hz`) and a `result`: the value a register holds, a call's answer, the node-ID a restarted node is back on, `{subject_id, value, rate_hz}` of what is published (the last two where checked), or the subject-ID subscribed to. `run` in `GET /api/sequences` is the latest, kept until the next starts: poll it while it runs. `limits` gives `sequences` (50), `steps` (100), `timeout_s` (600) and `default_timeouts_s`, by the kind of step.
+
+Starting a run, or a check, is refused with 409 while another runs, when the node is offline or its registers are not read yet, when another device is on the node-ID than `unique_id` names, while a raw log plays, and in a session that listens only or takes no commands; in the latter, one whose steps are all `read`, `wait`, `publishes` or `subscribes` runs. `POST /api/sequences/stop` ends the run: the step it was at may have been sent, the rest are not. A disconnect ends it too, with the `error` `CAN was disconnected`.
+
 ### Firmware updates
 
 A node with a Cyphal bootloader (e.g. Zubax Kocherga) updates itself from a file Cynitor serves. Cynitor sends it `uavcan.node.ExecuteCommand` `COMMAND_BEGIN_SOFTWARE_UPDATE` (65533) with the file name as the parameter; the node restarts into its bootloader and reads the file, 256 bytes at a time, with `uavcan.file.Read` from Cynitor's node-ID. Checking the image and starting it is the bootloader's job. Files live in the data folder under `firmware/`.
@@ -1595,7 +1659,8 @@ asyncio.run(main())
 | `node_info.py` | Per-node state (lifecycle, ports, getInfo) |
 | `node_identity_map.py` | Bidirectional unique_id ↔ node_id mapping with migration detection |
 | `websocket_server.py` | WebSocket/REST server: routes, access, the live stream |
-| `api_*.py` | The REST API's handlers, a module a part of the API (CAN, raw logs, test nodes, firmware, nodes, recordings, DSDL) |
+| `api_*.py` | The REST API's handlers, a module a part of the API (CAN, raw logs, test nodes, sequences, firmware, nodes, recordings, DSDL) |
+| `sequences.py` | Saved sequences of register writes, reads, service calls and restarts, and the run of one on a node |
 | `log_store.py` | In-memory API log buffer + log handler |
 | `event_logger.py` | SQLite persistence |
 | `allocator.py` | Cynitor's node-ID allocator, off unless asked for; answers from the scanner's node |

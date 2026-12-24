@@ -1,5 +1,6 @@
 // Subjects view — shows all active subjects/services on the bus.
-// Derives data from state.latestNodesPayload (port lists) and state.latestBySubject (telemetry).
+// Derives data from state.latestNodesPayload (port lists), and from state.latestBySubject and
+// state.latestByNode (telemetry).
 
 let subjectsTabulator = null;
 let _subjectsTableReady = false;
@@ -95,19 +96,17 @@ const buildSubjectsRows = () => {
 
   const subjectMap = new Map();
   const serviceMap = new Map();
+  const subjectInfo = (sid) => {
+    if (!subjectMap.has(sid)) subjectMap.set(sid, { publishers: [], subscribers: [] });
+    return subjectMap.get(sid);
+  };
 
   for (const node of Object.values(nodes)) {
     if (node.has_disappeared) continue;
     const nid = node.node_id;
 
-    for (const sid of node.publishers || []) {
-      if (!subjectMap.has(sid)) subjectMap.set(sid, { publishers: [], subscribers: [] });
-      subjectMap.get(sid).publishers.push(nid);
-    }
-    for (const sid of node.subscribers || []) {
-      if (!subjectMap.has(sid)) subjectMap.set(sid, { publishers: [], subscribers: [] });
-      subjectMap.get(sid).subscribers.push(nid);
-    }
+    for (const sid of node.publishers || []) subjectInfo(sid).publishers.push(nid);
+    for (const sid of node.subscribers || []) subjectInfo(sid).subscribers.push(nid);
     for (const sid of node.servers || []) {
       if (!serviceMap.has(sid)) serviceMap.set(sid, { servers: [], clients: [] });
       serviceMap.get(sid).servers.push(nid);
@@ -115,6 +114,14 @@ const buildSubjectsRows = () => {
     for (const sid of node.clients || []) {
       if (!serviceMap.has(sid)) serviceMap.set(sid, { servers: [], clients: [] });
       serviceMap.get(sid).clients.push(nid);
+    }
+  }
+  // A device that names no ports, as a Cyphal v1.1 one, publishes what is heard from it.
+  for (const [nid, events] of state.latestByNode) {
+    if (isNodeDisappeared(nid)) continue;
+    for (const [sid, event] of events) {
+      if (!isHeardLately(event) || subjectMap.get(sid)?.publishers.includes(nid)) continue;
+      subjectInfo(sid).publishers.push(nid);
     }
   }
 
@@ -134,8 +141,8 @@ const buildSubjectsRows = () => {
       _userType: subjectTypeSource(sid) === 'user',
       publishers: info.publishers.sort((a, b) => a - b).join(', ') || '-',
       subscribers: info.subscribers.sort((a, b) => a - b).join(', ') || '-',
-      // A row redraws a cell only when its value changes: none, not 0, once silent.
-      rate: fresh ? getSubjectRate(event) : null,
+      // A row redraws a cell only when its value changes: null, not 0, once silent, and undefined if nothing is known.
+      rate: fresh ? getSubjectRate(event) : event ? null : undefined,
       _silent: Boolean(event) && !fresh,  // it published, and has stopped
       bytesPerSec: fresh && event.payload_bytes != null ? event.payload_bytes * getSubjectRate(event) : null,
       _payload: event?.payload_bytes ?? null,
@@ -880,6 +887,7 @@ const switchView = (view) => {
   const recordEl = el('recordContainer');
   const debugEl = el('debugContainer');
   const testNodesEl = el('testNodesContainer');
+  const sequencesEl = el('sequencesContainer');
   const detailHandle = el('detailResizeHandle');
   const detailPanel = el('detailPanel');
 
@@ -910,6 +918,8 @@ const switchView = (view) => {
     DebugView.hide();
   } else if (prevView === 'testnodes') {
     TestNodesView.hide();
+  } else if (prevView === 'sequences') {
+    hideSequencesView();
   }
 
   // Hide all content panes
@@ -923,6 +933,7 @@ const switchView = (view) => {
   recordEl.classList.add('hidden');
   debugEl.classList.add('hidden');
   testNodesEl.classList.add('hidden');
+  sequencesEl.classList.add('hidden');
 
   // Activate target view
   if (view === 'subjects') {
@@ -983,6 +994,11 @@ const switchView = (view) => {
     detailPanel.classList.add('hidden');
     testNodesEl.classList.remove('hidden');
     TestNodesView.init();
+  } else if (view === 'sequences') {
+    detailHandle.classList.add('hidden');
+    detailPanel.classList.add('hidden');
+    sequencesEl.classList.remove('hidden');
+    initSequencesView();
   } else {
     state.selectedPlotSubject = state._nodesPlotSubject ?? null;
     stopPlotAnim();

@@ -98,6 +98,11 @@ const isEventFresh = (ev, now = Date.now()) => {
   return now - (ev._rxMs || 0) <= Math.max(FRESH_MIN_MS, FRESH_PERIODS * periodMs);
 };
 
+// Whether to keep a subject that no node names, as those of a Cyphal v1.1 device, which sends
+// no Heartbeat and no Port List: for a minute after it was heard, as it may come only now and then.
+const UNNAMED_KEPT_MS = 60000;
+const isHeardLately = (ev, now = Date.now()) => isEventFresh(ev, now) || now - ev._rxMs <= UNNAMED_KEPT_MS;
+
 // Messages per second a node sends now: subjects it stopped publishing count for nothing.
 const getNodeRate = (nodeId) => {
   const nodes = state.latestNodesPayload?.nodes;
@@ -264,6 +269,21 @@ const pruneNodeCache = () => {
     if (Number.isInteger(node.node_id)) knownNodeIds.add(node.node_id);
     for (const sid of node.publishers || []) {
       if (Number.isInteger(sid)) knownSubjectIds.add(sid);
+    }
+  }
+  // A subject that was only counted, on demand, has not gone silent when all is decoded again:
+  // it is not counted any more, and nothing is known of it.
+  if (!state.decodeOnDemand) {
+    for (const events of [state.latestBySubject, ...state.latestByNode.values()]) {
+      for (const [sid, event] of events) if (event.undecoded && !isEventFresh(event)) events.delete(sid);
+    }
+  }
+  // And what is heard all the same (see isHeardLately).
+  for (const [nodeId, events] of state.latestByNode) {
+    for (const [sid, event] of events) {
+      if (!isHeardLately(event)) continue;
+      knownNodeIds.add(nodeId);
+      knownSubjectIds.add(sid);
     }
   }
 

@@ -525,6 +525,39 @@ async def _(page):
         await record_close(page, server)
 
 
+@test("Record: a card says which bus its recording came from, each in turn if there were more, and nothing if none is known")
+async def _(page):
+    start = time.time() - 3600
+    can0 = {"interface": "can0", "bitrate": 500_000, "data_bitrate": None, "fd": False,
+            "cynitor_version": "1.6.0", "since_unix": start}
+    serial = "slcan:/dev/serial/by-id/usb-Openlight_Labs_CANable2_b158aa7_github.com_normaldotcom_canable2.git-if00"
+    server = _RecordServer([
+        _recording(1, "from an older Cynitor", buses=None),
+        _recording(2, "waits for CAN", live=True, buses=[]),
+        _recording(3, "Classic CAN", buses=[can0]),
+        _recording(4, "CAN FD", buses=[{**can0, "interface": "gs_usb:0", "data_bitrate": 2_000_000, "fd": True}]),
+        _recording(5, "no rate known", buses=[{**can0, "interface": "vcan0", "bitrate": None}]),
+        _recording(6, "moved", buses=[can0, {**can0, "interface": "<b>virtual</b>:0", "cynitor_version": "1.7.0"}]),
+        _recording(7, "long", buses=[{**can0, "interface": serial}])])
+    await page.set_viewport_size({"width": 1440, "height": 900})  # the recordings take a narrow column
+    try:
+        await record_open(page, server)
+        said = await page.evaluate("""Object.fromEntries([...document.querySelectorAll('.record-card')].map((card) =>
+            [card.dataset.id, [...card.querySelectorAll('.record-bus')].map((bus) => bus.textContent).join('|')]))""")
+        assert said == {
+            "1": "", "2": "", "3": "can0 · 500 kbit/s", "4": "gs_usb:0 · 500 kbit/s · FD 2 Mbit/s",
+            "5": "vcan0 · Classic CAN", "6": "can0 · 500 kbit/s → <b>virtual</b>:0 · 500 kbit/s",
+            "7": f"{serial} · 500 kbit/s"}, f"The bus by recording: {said}"
+        detail = await page.locator('.record-card[data-id="6"] .record-bus').get_attribute("title")
+        assert "Cynitor 1.6.0" in detail and "Cynitor 1.7.0" in detail, f"Hovered, it says {detail!r}"
+        wide = await page.evaluate("""[...document.querySelectorAll('.record-card')]
+            .filter((card) => card.scrollWidth > card.clientWidth + 1).map((card) => card.dataset.id)""")
+        assert not wide, f"Cards their bus is too wide for: {wide}"
+    finally:
+        await page.set_viewport_size({"width": 1280, "height": 800})
+        await record_close(page, server)
+
+
 @test("Record: an auto-stopped recording says which limit stopped it, in amber only for the events cap")
 async def _(page):
     now = time.time()
