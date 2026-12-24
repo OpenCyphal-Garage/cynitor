@@ -262,7 +262,7 @@ const renderSelectedNodeContent = () => {
     if (!isOffline) startPlotAnim();
   };
 
-  if (state.selectedDetailTab !== 'servers' && state.selectedDetailTab !== 'clients' && state.selectedDetailTab !== 'registers' && state.selectedDetailTab !== 'history') {
+  if (!['servers', 'clients', 'registers', 'history'].includes(state.selectedDetailTab)) {
     delete content.dataset.svcTab;
   }
 

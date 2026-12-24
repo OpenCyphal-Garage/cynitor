@@ -348,6 +348,7 @@ const sendServiceRequest = async (nodeId, serviceId) => {
 
     if (data.status === 'ok') {
       _setCallState({ nodeId, serviceId, status: 'done', response: data.response, error: null, latencyMs: data.latency_ms }, inSubjectsView);
+      noteSequenceCall(nodeId, serviceId, schema.full_type, attributes, data.response);
     } else if (data.status === 'timeout') {
       _setCallState({ nodeId, serviceId, status: 'timeout', response: null, error: data.error, latencyMs: data.latency_ms }, inSubjectsView);
     } else {
@@ -437,8 +438,9 @@ const bindServiceCardEvents = (content, nodeId, forSubjects = false) => {
 // uavcan.node.ExecuteCommand, on its fixed service-ID, and the commands offered
 // as buttons. Status names follow the order of its STATUS_* constants.
 const EXECUTE_COMMAND_SERVICE_ID = 435;
+const COMMAND_RESTART = 65535;
 const NODE_COMMANDS = [
-  { command: 65535, label: 'Restart', question: (id) => `Restart ${describeNode(id)}?` },
+  { command: COMMAND_RESTART, label: 'Restart', question: (id) => `Restart ${describeNode(id)}?` },
   { command: 65532, label: 'Factory reset', danger: true,
     question: (id) => `Factory reset ${describeNode(id)}? Its registers return to their defaults.` },
 ];
@@ -469,11 +471,15 @@ const sendNodeCommand = async (nodeId, command) => {
     const status = JSON.parse(data.response || '{}').status;
     if (status === 0) {
       showToast(`${label}: node ${nodeId} accepted`, 'info');
+      const served = state.serviceSchemas.get(nodeId);
+      const type = Array.isArray(served) ? served.find((s) => s.service_id === EXECUTE_COMMAND_SERVICE_ID)?.full_type : null;
+      noteSequenceCall(nodeId, EXECUTE_COMMAND_SERVICE_ID, type, { command: { value: command } }, data.response);
     } else {
       showToast(`${label}: node ${nodeId} answered "${EXECUTE_COMMAND_STATUS[status] ?? `status ${status}`}"`, 'error');
     }
   } catch (e) {
     const timedOut = e?.status === 504;
+    if (timedOut && command === COMMAND_RESTART) noteSequenceStep(nodeId, { do: 'restart' });  // gone before it answered
     showToast(timedOut
       ? `${label}: no answer from node ${nodeId} (it may already be restarting)`
       : `${label} failed: ${e?.data?.error || e.message}`, timedOut ? 'info' : 'error');

@@ -138,6 +138,7 @@ Then connect Cynitor to `vcan0`. There the demo takes options:
 | **Node details** | Click a node: its subjects as live cards, a plot of any numeric field, its services, its registers (read and write), and 30 days of history: restarts, health and mode changes, node-ID conflicts |
 | **Subjects** | Every subject and service on the bus, with its type, rate and when it was last seen. A subject whose type no register names can have it guessed from its messages |
 | **Services** | Call any service from a form built from its type; the call history survives restarts. Nodes that serve `uavcan.node.ExecuteCommand` get Restart, Factory reset and **Update firmware…**, which serves a `.bin` to the node's Cyphal bootloader |
+| **Sequences** | Steps saved to run on any node in a row, so each is set up (commissioned) and checked the same way: write or check a register, call a service, restart, wait, check what the node publishes (a value in a range, a rate) or subscribes to, each with a time limit. Add steps in a form, or by doing them on a node. What a node does not have is skipped, unless the step is required; the dialog before a run says which. The run stops at the first step that fails. Scripts run them through the API too |
 | **Graph** | The network as a graph of nodes and subjects, with live traffic on its links |
 | **Compare** | Any series side by side, in independent graphs: derived series (delta, ratio, moving average, min/max, rate of change), thresholds, markers, drawings, synced crosshairs, export and import |
 | **DSDL** | Every loaded type in a searchable tree, marked when it is seen on the bus. Create, edit and compile your own types |
@@ -313,7 +314,7 @@ which:
 
 It holds bus history (24 h), node history (30 days), service-call history,
 recordings, device names, the types you set for subjects, the test nodes you
-make, and the [settings file](#settings-file), `cynitor.toml`. Raw CAN logs are in `raw/`, firmware files in `firmware/`, your DSDL
+make, the sequences you save, and the [settings file](#settings-file), `cynitor.toml`. Raw CAN logs are in `raw/`, firmware files in `firmware/`, your DSDL
 types in `dsdl/`.
 
 Earlier versions wrote next to where Cynitor was started. Data found there is

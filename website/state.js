@@ -111,6 +111,12 @@ const state = {
   serviceCallHistory: [],
   expandedServiceId: null,
   _subjectExpandedServiceId: null,
+  sequences: [],          // the saved sequences, as the Sequences view last read them (GET /api/sequences)
+  sequenceRun: null,      // the latest run of one, from the server
+  sequenceOpen: null,     // the id of the sequence whose steps show
+  sequenceNodeId: null,   // the node picked to run them on; null: the one selected in the Nodes view
+  sequenceChecking: null, // the id of the sequence being looked up on the node, before its run is confirmed
+  sequenceAdding: null,   // the sequence steps are added to: {id, name, steps, nodeId, saving}
   nodeAliases: {},
   historyTimeRange: '1h',
   activeView: 'nodes',
@@ -1036,7 +1042,7 @@ const loadSettings = () => {
   if (settings.nodeAliases && typeof settings.nodeAliases === 'object') {
     state.nodeAliases = settings.nodeAliases;
   }
-  if (['subjects', 'graph', 'compare', 'dsdl', 'record', 'debug'].includes(settings.activeView)) {
+  if (['subjects', 'graph', 'compare', 'dsdl', 'record', 'sequences', 'debug'].includes(settings.activeView)) {
     state.activeView = settings.activeView;
   }
   if (settings.recordFilterDraft && typeof settings.recordFilterDraft === 'object') {

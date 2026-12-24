@@ -36,10 +36,12 @@ Checks, in order:
   7. a raw log plays back as a bus;
   8. the simulated bus (sim:classic, or sim:fd with --fd) runs its demo
      sensor, which Cynitor sees, names and decodes; no allocator runs, as
-     none was asked for;
+     none was asked for; a saved sequence's steps write, check, restart
+     and read it again, noted in its history with the sequence's name;
   9. a test node made as the Test nodes tab makes one runs on it: Cynitor
      names it, decodes its waveform through the registers it fills in, sees
-     its mode change as it runs, and stops it on disconnect;
+     its mode change as it runs, and stops it on disconnect, as it stops a
+     sequence still running;
  10. a recording that runs on through all these sessions says which bus
      each part of it came from.
 
@@ -459,6 +461,37 @@ async def run() -> None:
         decoded = await wait_for(lambda: TEMPERATURE_SUBJECT_ID in session.telemetry.latest_by_subject)
         check(decoded, f"and its subject {TEMPERATURE_SUBJECT_ID} decodes")
 
+        # A sequence, run as the API runs one: the demo sensor's description is set and checked, the
+        # sensor restarted twice in a row, and the description read again, gone with that (its registers are in memory).
+        from sequences import normalize_definition as sequence_definition
+        description = "uavcan.node.description"
+        sequence = sequence_definition({"name": "integration.commissioning", "steps": [
+            {"do": "write", "register": description, "type": "string", "value": "commissioned"},
+            {"do": "read", "register": description, "expect": "commissioned"},
+            {"do": "restart"}, {"do": "restart"},
+            {"do": "read", "register": description, "expect": ""},
+            {"do": "write", "register": "not.on.this.node", "type": "natural16", "value": "1"},
+            {"do": "read", "register": "uavcan.pub.temperature.id", "min": 1000, "max": 2000},
+            {"do": "publishes", "port": "temperature", "field": "kelvin", "min": 200, "max": 400,
+             "min_hz": 5, "max_hz": 15, "timeout_s": 3},
+            {"do": "publishes", "port": "status"},
+            {"do": "wait", "seconds": 0.1}]})
+        since = time.time()
+        check(await wait_for(lambda: DEVICE_NODE_ID in session.registered_nodes
+                             and session.scanner.all_nodes[DEVICE_NODE_ID].registered), "its registers are read")
+        session.sequence_runner.start(session, DEVICE_NODE_ID, sequence, "integration")
+        await wait_for(lambda: not session.sequence_runner.running, timeout=60)
+        run = session.sequence_runner.view()
+        check(run["state"] == "done" and [step["status"] for step in run["steps"]]
+              == ["ok"] * 5 + ["skipped"] + ["ok"] * 4,
+              f"a sequence sets its description, checks it, restarts it twice and reads it again, skips a register it "
+              f"does not have, and checks what it publishes: {run['error'] or run['steps'][7]['detail']}")
+        noted = await session.event_logger.get_node_history(DEVICE_NODE_ID, since_unix=since,
+                                                            event_types=["register_write", "service_call"])
+        check(sorted((row["event_type"], row["detail"]["sequence"]) for row in noted)
+              == [("register_write", "integration.commissioning")] + [("service_call", "integration.commissioning")] * 2,
+              "its write and its restarts are in the node's history, with the sequence's name")
+
         # A test node, defined as the dashboard defines one, counting up. It sets
         # no node-ID: Cynitor gives it a free one.
         from testnodes import normalize_definition, value_schema
@@ -493,10 +526,14 @@ async def run() -> None:
         await session.test_nodes.replace(test_id, {**definition, "mode": "maintenance"})
         check(await wait_for(lambda: session.scanner.node_mode(test_node_id) == "MAINTENANCE", timeout=5),
               "its mode changes as it runs")
+        session.sequence_runner.start(session, DEVICE_NODE_ID, sequence, "integration")  # still running then
         await session.disconnect()
         check(not session.is_running and session.simulation is None, "disconnecting stops the simulated bus")
         check(session.test_nodes.running_node_ids() == set() and not session.test_nodes.view(test_id)["running"],
               "and the test node")
+        stopped = session.sequence_runner.view()
+        check(not session.sequence_runner.running and stopped["state"] == "stopped"
+              and stopped["error"] == "CAN was disconnected", "and the sequence that was running")
 
         # Cynitor's node-ID is the free one of the bus it was picked on: forgotten
         # with the session, picked again on the next bus, where 127 is now taken.

@@ -164,6 +164,7 @@ const bindRegisterEvents = (container, nodeId) => {
           body: JSON.stringify({ name, value: sentValue, type: input.dataset.regType }),
         });
         if (data.status === 'ok') {
+          noteSequenceStep(nodeId, { do: 'write', register: name, type: input.dataset.regType, value: sentValue });
           const readBack = data.value != null ? String(data.value) : sentValue;
           input.value = readBack;
           input.dataset.original = readBack;

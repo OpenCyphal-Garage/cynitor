@@ -109,7 +109,8 @@ class ScannerServices:
 
         return service_info_list
 
-    async def make_service_call(self, node_id: int, service_id: int, service_type: str, attributes: dict[str, dict[str, Any]]) -> str:
+    async def make_service_call(self, node_id: int, service_id: int, service_type: str,
+                                attributes: dict[str, dict[str, Any]], timeout_s: Optional[float] = None) -> str:
         """
         Makes a service call to the specified node and service with given attributes.
 
@@ -118,6 +119,7 @@ class ScannerServices:
         service_id (int): ID of the service .
         service_type (str): Service type (e.g., 'SumService_1_0').
         attributes (Dict[str, Dict[str, Any]]): Dictionary of {attr_name: {value: Any, type: Optional[str]}}.
+        timeout_s (float): How long the node may take to answer; SERVICE_CALL_TIMEOUT unless given.
 
         Returns:
         str: String representation of the service response.
@@ -142,9 +144,10 @@ class ScannerServices:
                 logging.info(f"  {attr_name}: {getattr(request, attr_name)} (type: {type(getattr(request, attr_name)).__name__})")
 
             # pycyphal's client gives up after its own 1 s unless told otherwise.
-            client.response_timeout = self.SERVICE_CALL_TIMEOUT
+            timeout_s = self.SERVICE_CALL_TIMEOUT if timeout_s is None else timeout_s
+            client.response_timeout = timeout_s
             try:
-                response_tuple = await asyncio.wait_for(client.call(request), timeout=self.SERVICE_CALL_TIMEOUT + 1)
+                response_tuple = await asyncio.wait_for(client.call(request), timeout=timeout_s + 1)
                 logging.debug(f"Received response tuple for service {service_id}: {response_tuple}")
             except pycyphal.presentation.PortClosedError:
                 # The node was dropped (gone offline, or restarted) while the call waited.
@@ -153,9 +156,9 @@ class ScannerServices:
                 response_tuple = None
 
             if response_tuple is None or response_tuple[0] is None:
-                logging.error(f"Service {service_id} on node {node_id}: no response in {self.SERVICE_CALL_TIMEOUT}s")
+                logging.error(f"Service {service_id} on node {node_id}: no response in {timeout_s:g}s")
                 raise asyncio.TimeoutError(f"Service {service_id} on node {node_id} gave no answer "
-                                           f"in {self.SERVICE_CALL_TIMEOUT:.0f}s")
+                                           f"in {timeout_s:g}s")
 
             response = response_tuple[0]
             logging.info(f"Received response for service {service_id}: {response}")
