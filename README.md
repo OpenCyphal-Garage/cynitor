@@ -1,9 +1,8 @@
 # Cynitor
 
-![Ubuntu 22.04: passing](https://img.shields.io/badge/Ubuntu_22.04-passing-brightgreen "On real hardware: a gs_usb CAN FD adapter and an STM32 Cyphal node; release binaries are built here")
-![Ubuntu 24.04, 26.04: passing](https://img.shields.io/badge/Ubuntu_24.04%2C_26.04-passing-brightgreen "CI: unit tests (Python 3.10 to 3.13), type check and integration on 26.04, browser end-to-end on 24.04")
-![Windows 10: passing](https://img.shields.io/badge/Windows_10-passing-brightgreen "On real hardware: a gs_usb CAN FD adapter and an STM32 Cyphal node, Classic CAN and CAN FD, the release .exe and from source; the dashboard in Chrome, Edge and Firefox")
-![Windows Server 2022, 2025: passing](https://img.shields.io/badge/Windows_Server_2022%2C_2025-passing-brightgreen "CI: unit tests and integration on a virtual bus; the release build's smoke test (2022)")
+![Ubuntu 22.04, 24.04, 26.04: passing](https://img.shields.io/badge/Ubuntu_22.04%2C_24.04%2C_26.04-passing-brightgreen "22.04: on real hardware, a gs_usb CAN FD adapter and an STM32 Cyphal node; release binaries are built here. 24.04 and 26.04: CI, unit tests (Python 3.10 to 3.13), type check and integration on 26.04, browser end-to-end on 24.04")
+![Windows 10, Server 2022, Server 2025: passing](https://img.shields.io/badge/Windows_10%2C_Server_2022%2C_Server_2025-passing-brightgreen "10: on real hardware, a gs_usb CAN FD adapter and an STM32 Cyphal node, Classic CAN and CAN FD, the release .exe and from source; the dashboard in Chrome, Edge and Firefox. Server 2022 and 2025: CI, unit tests and integration on a virtual bus; the release build's smoke test (2022)")
+[![Dependency audit](https://img.shields.io/github/actions/workflow/status/OpenCyphal-Garage/cynitor/dependency-audit.yml?branch=main&label=Dependency%20audit)](https://github.com/OpenCyphal-Garage/cynitor/actions/workflows/dependency-audit.yml "Every week: known vulnerabilities in the libraries Cynitor uses")
 [![Latest release](https://img.shields.io/github/v/release/OpenCyphal-Garage/cynitor)](https://github.com/OpenCyphal-Garage/cynitor/releases/latest)
 
 A dashboard for [Cyphal](https://opencyphal.org/) (UAVCAN) networks on CAN and
