@@ -50,6 +50,7 @@ class _Context:
 
     session: Any
     run: dict                   # the run, as the API gives it
+    register_names: Optional[set[str]] = None  # the node's, once a read was not answered (_register)
     changed_unix: float = 0.0   # the node as it is now dates from here: its last write, call or start
 
     @property
@@ -242,10 +243,15 @@ def _check_service(context: _Context, step: dict) -> None:
 
 async def _register(context: _Context, name: str) -> dict:
     """The register as the node holds it now (read_register's); NotOnNode if it has none of that name."""
-    entry = await context.scanner.read_register(context.node_id, name)
-    if entry is None:
+    absent = context.register_names is not None and name not in context.register_names
+    entry = None if absent else await context.scanner.read_register(context.node_id, name)
+    if entry is None and context.register_names is None:
+        # Some firmware does not answer for a name it does not have: its list of names tells.
+        context.register_names = await context.scanner.register_names(context.node_id)
+        absent = context.register_names is not None and name not in context.register_names
+    if entry is None and not absent:
         raise ValueError(f"Node {context.node_id} did not answer a read of register '{name}'")
-    if entry["type"] == "empty":  # Cyphal's answer for a name it does not have
+    if entry is None or entry["type"] == "empty":  # the latter is Cyphal's answer for a name it does not have
         raise NotOnNode(f"Node {context.node_id} has no register '{name}'")
     return entry
 
@@ -332,6 +338,7 @@ async def _restart(context: _Context, step: dict) -> tuple[str, Any]:
             reread, scanner.all_nodes[node_id].registered = True, False
         elif back is not None:
             context.run["node_id"] = back
+            context.register_names = None  # other firmware may run now
             # What it has said since it started counts, not what it said after the command and before.
             context.changed_unix = max(sent_unix, time.time() - (scanner._prev_uptime.get(back) or 0) - 1.0)
             moved = f", on node {back}" if back != node_id else ""

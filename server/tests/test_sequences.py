@@ -48,6 +48,7 @@ class Device:
                                             "serial": ("natural32", "7", False)})
         self.statuses = dict(statuses or {})
         self.restarts, self.moves_to = restarts, moves_to
+        self.names, self.listed = None, 0  # its answer to a list of its registers, and how often it was asked
         self.timeouts: list = []      # the time each call was given
         self.sent: list[tuple] = []   # (what, node-ID, ...) of each write and call, in order
         self.watched: list = []       # what decoding on demand was told to decode, in order
@@ -68,6 +69,10 @@ class Device:
 
     def _get_node_unique_id_hex(self, node_id):
         return UID
+
+    async def register_names(self, node_id):
+        self.listed += 1
+        return self.names
 
     async def read_register(self, node_id, name):
         kind, value, writable = self.registers.get(name, ("empty", "N/A", False))
@@ -472,6 +477,20 @@ class TestSkipping:
         device.read_register = AsyncMock(return_value=None)
         run = await run_on(device, [read()])
         assert run["error"] == "Step 1: Node 42 did not answer a read of register 'gain'. Nothing was sent"
+        device.names = {"gain"}  # it has the register, and still did not answer
+        assert (await run_on(device, [read()]))["error"] == run["error"]
+
+    async def test_a_node_that_does_not_answer_for_an_unknown_register_is_asked_for_its_list(self):
+        device = Device()
+        answered, asked = device.read_register, []
+
+        async def silent_for_unknown(node_id, name):
+            asked.append(name)
+            return await answered(node_id, name) if name in device.registers else None
+        device.read_register, device.names = silent_for_unknown, set(device.registers)
+        run = await run_on(device, [write("gian"), write("gone"), write()])
+        assert [s["status"] for s in run["steps"]] == ["skipped", "skipped", "ok"] and run["state"] == "done"
+        assert device.listed == 1 and asked == ["gian", "gain"]  # each silence costs seconds: once is enough
 
     async def test_check_says_what_a_run_would_do_and_sends_nothing(self):
         device, runner = Device(), SequenceRunner()

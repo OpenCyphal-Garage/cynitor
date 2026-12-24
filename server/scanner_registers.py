@@ -352,6 +352,24 @@ class ScannerRegisters:
                 return None
         return list_response_tuple[0].name.name.tobytes().decode("utf-8")
 
+    async def register_names(self, node_id: int) -> Optional[set[str]]:
+        """The names of the node's registers; None if it did not name them all."""
+        client = self._node.make_client(uavcan.register.List_1_0, node_id, "register_list")
+        names: set[str] = set()
+        try:
+            for index in range(self.MAX_REGISTERS):
+                name = await self._register_name_at(client, node_id, index)
+                if name is None:
+                    return None
+                if not name:
+                    break
+                names.add(name)
+            return names
+        except asyncio.TimeoutError:
+            return None
+        finally:
+            client.close()
+
     async def read_register(self, node_id: int, register_name: str) -> Optional[dict[str, Any]]:
         """One register, as get_registers lists it, with ``held``: its value as set_register returns one, for
         _holds. A name the node does not have reads as type 'empty'; None if it did not answer, asked twice."""

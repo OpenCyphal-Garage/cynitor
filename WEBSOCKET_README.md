@@ -1493,7 +1493,7 @@ A definition:
 
 Then the steps go one at a time; the first that fails ends the run, and the rest do not run. Nothing is undone. Each write and call is in the node's history as the API's are, with the sequence's name in `sequence`.
 
-`POST /api/sequences/check` takes what a run takes and only looks the steps up: it sends the node nothing but register reads. Its `steps` have the `status` `pending` (would run), `skipped` or `failed`, with the reason in `detail`, and `error` says why the run would fail, else null.
+`POST /api/sequences/check` takes what a run takes and only looks the steps up: it sends the node nothing but register reads. Its `steps` have the `status` `pending` (would run), `skipped` or `failed`, with the reason in `detail`, and `error` says why the run would fail, else null. A node that does not answer for a register it does not have, where Cyphal wants an empty value, is asked for the list of its registers.
 
 A run is sent the steps themselves, not a saved sequence's `id`, so what was shown is what runs. `unique_id` (hex, `unique_id_hex` in `GET /api/nodes`) makes sure the node-ID still holds the device meant.
 

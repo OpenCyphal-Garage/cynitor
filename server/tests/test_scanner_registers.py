@@ -324,6 +324,20 @@ class TestReadRegister:
         node.access.close.assert_called_once_with()
 
 
+class TestRegisterNames:
+    """What the node lists, which tells a register it lacks from one it did not answer for."""
+
+    async def test_every_name_or_none_at_all(self, uavcan_types):
+        registers = {"gain": ("natural16", np.array([42]), True), "limits": ("real32", np.array([1.5]), False)}
+        node = Node(registers)
+        assert await scanner_for(node).register_names(7) == {"gain", "limits"}
+        node.access.call.assert_not_called()
+        node.list.close.assert_called_once_with()
+        node = Node(registers, silent={1: 2})  # a list with a gap says nothing about a name that is not in it
+        assert await scanner_for(node).register_names(7) is None
+        node.list.close.assert_called_once_with()
+
+
 class TestCheckRegisterWrite:
     """What set_register checks before it writes, which a sequence checks for each write before any is sent."""
 
