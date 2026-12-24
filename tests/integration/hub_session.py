@@ -462,13 +462,13 @@ async def run() -> None:
         check(decoded, f"and its subject {TEMPERATURE_SUBJECT_ID} decodes")
 
         # A sequence, run as the API runs one: the demo sensor's description is set and checked, the
-        # sensor restarted, and the description read again, gone with the restart (its registers are in memory).
+        # sensor restarted twice in a row, and the description read again, gone with that (its registers are in memory).
         from sequences import normalize_definition as sequence_definition
         description = "uavcan.node.description"
         sequence = sequence_definition({"name": "integration.commissioning", "steps": [
             {"do": "write", "register": description, "type": "string", "value": "commissioned"},
             {"do": "read", "register": description, "expect": "commissioned"},
-            {"do": "restart"},
+            {"do": "restart"}, {"do": "restart"},
             {"do": "read", "register": description, "expect": ""}]})
         since = time.time()
         check(await wait_for(lambda: DEVICE_NODE_ID in session.registered_nodes
@@ -476,13 +476,13 @@ async def run() -> None:
         session.sequence_runner.start(session, DEVICE_NODE_ID, sequence, "integration")
         await wait_for(lambda: not session.sequence_runner.running)
         run = session.sequence_runner.view()
-        check(run["state"] == "done" and [step["status"] for step in run["steps"]] == ["ok"] * 4,
-              f"a sequence sets its description, checks it, restarts it and reads it again: {run['error']}")
+        check(run["state"] == "done" and [step["status"] for step in run["steps"]] == ["ok"] * 5,
+              f"a sequence sets its description, checks it, restarts it twice and reads it again: {run['error']}")
         noted = await session.event_logger.get_node_history(DEVICE_NODE_ID, since_unix=since,
                                                             event_types=["register_write", "service_call"])
         check(sorted((row["event_type"], row["detail"]["sequence"]) for row in noted)
-              == [("register_write", "integration.commissioning"), ("service_call", "integration.commissioning")],
-              "its write and its restart are in the node's history, with the sequence's name")
+              == [("register_write", "integration.commissioning")] + [("service_call", "integration.commissioning")] * 2,
+              "its write and its restarts are in the node's history, with the sequence's name")
 
         # A test node, defined as the dashboard defines one, counting up. It sets
         # no node-ID: Cynitor gives it a free one.

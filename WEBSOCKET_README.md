@@ -1478,7 +1478,7 @@ A definition:
 - `write`: a `register`, its `type` (`natural16`, `real32`, `string`, …) and the `value` as typed in the Registers tab (`"1500"`, `"0.5"`, `"1, 2, 3"`; a number is taken as text). It is written as `POST /api/registers/{id}/set` writes, and fails if the node keeps its own value.
 - `read`: a `register`. With `expect`, the step fails unless the register holds that value, compared in the register's precision; with `type`, unless it is of that type, checked as a write's is.
 - `call`: a `service_id`, the `type` the node serves it as (its `full_type` in `GET /api/services/{node_id}`), `attributes` as `POST /api/services/{node_id}/{service_id}/call` takes them, and `expect`: fields the answer must have, with those values. For `uavcan.node.ExecuteCommand` it is `{"status": 0}` unless given, as a node answers a command it refuses too; for other services, none.
-- `restart`: `uavcan.node.ExecuteCommand` `COMMAND_RESTART`, then up to 30 s of waiting until the node is back and its registers are read again. A node that comes back on another node-ID (as one whose `uavcan.node.id` was written does) is followed there by its unique-ID, and the steps after it go to that node-ID.
+- `restart`: `uavcan.node.ExecuteCommand` `COMMAND_RESTART`, then up to 30 s of waiting until the node is back and its registers are read again. A node that has run for less than two seconds first runs on until it has, as its uptime would not show a restart so soon. A node that comes back on another node-ID (as one whose `uavcan.node.id` was written does) is followed there by its unique-ID, and the steps after it go to that node-ID.
 
 A 400 says which field is wrong, as `steps[2].service_id: 0 to 511`. A sequence, as listed, is its definition with its `id`.
 

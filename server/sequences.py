@@ -38,6 +38,7 @@ COMMAND_RESTART = 65535         # its COMMAND_RESTART
 # A heartbeat's uptime is in whole seconds, by the node's own clock: how far it may fall short of the
 # time that passed between two heartbeats, the node not having restarted.
 UPTIME_SLACK_S = 2.0
+SETTLE_TIMEOUT_S = 4.0          # for a node to have run that long before it is restarted; some do not count
 
 REGISTER_TYPES = frozenset({
     "string", "unstructured", "bit", "integer64", "integer32", "integer16", "integer8",
@@ -385,6 +386,9 @@ async def _restart(session, run: dict, step: dict, by: dict) -> Optional[str]:
     """Restart the node and wait until it is back, its registers read again; then the run goes on with
     it on the node-ID it is on now, which it may have changed. None once it is back, else why not."""
     scanner, node_id = session.scanner, run["node_id"]
+    settled_by = time.monotonic() + SETTLE_TIMEOUT_S
+    while (scanner._prev_uptime.get(node_id) or 0) < UPTIME_SLACK_S and time.monotonic() < settled_by:
+        await asyncio.sleep(0.1)  # restarted so soon after its start, its uptime would not show it
     uptime_before, seen_before = scanner._prev_uptime.get(node_id), scanner.all_nodes[node_id]._last_seen_mono
     meta = scanner.service_metadata.get((node_id, EXECUTE_COMMAND_ID)) or {}
     started = time.monotonic()

@@ -276,6 +276,20 @@ class TestRun:
         run = await run_on(Device(statuses={RESTART: 3}), [{"do": "restart"}])
         assert run["steps"][0]["detail"] == "Node 42 did not restart: it answered status 3"
 
+    async def test_a_node_that_just_started_runs_a_moment_before_it_is_restarted(self):
+        device = Device()
+        device._prev_uptime[42] = 0  # restarted now, it would say 0 again, as if it had not been
+        asyncio.get_running_loop().call_later(0.3, device._prev_uptime.update, {42: 2})
+        assert (await run_on(device, [{"do": "restart"}]))["state"] == "done"
+
+    async def test_a_node_that_does_not_count_its_uptime_is_restarted_too(self, monkeypatch):
+        monkeypatch.setattr(sequences, "SETTLE_TIMEOUT_S", 0.2)
+        monkeypatch.setattr(sequences, "RESTART_TIMEOUT_S", 0.2)
+        device = Device()
+        device._prev_uptime[42] = 0
+        await run_on(device, [{"do": "restart"}])
+        assert device.sent == [("call", 42, RESTART)]
+
     async def test_a_restart_left_unanswered_is_waited_out(self):
         device = Device()
         answered = device.make_service_call
